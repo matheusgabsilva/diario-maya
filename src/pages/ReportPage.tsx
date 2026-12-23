@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Printer } from "lucide-react";
+import { Download, Printer } from "lucide-react";
 import { apiFetch } from "../lib/api.ts";
 import {
   CHANGE_TYPE_LABELS,
@@ -10,6 +10,7 @@ import {
   safeExternalUrl,
   toLocalDateInput,
 } from "../lib/format.ts";
+import { downloadReportPdf } from "../lib/pdf.ts";
 import type { ReportData } from "../types.ts";
 
 function daysAgoInput(days: number): string {
@@ -98,15 +99,33 @@ export function ReportPage() {
               Filtre o período e clique em Imprimir / Salvar PDF para gerar o prontuário em A4
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={loading || !report}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-50 text-white font-semibold px-5 py-2.5 text-sm cursor-pointer shrink-0"
-          >
-            <Printer className="w-4 h-4" />
-            Imprimir / Salvar PDF
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (!report) return;
+                try {
+                  downloadReportPdf(report, monthlyChart, { includeWeights, includeExams });
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Erro ao gerar PDF.");
+                }
+              }}
+              disabled={loading || !report}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-50 text-white font-semibold px-5 py-2.5 text-sm cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Baixar PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              disabled={loading || !report}
+              className="hidden sm:inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface hover:bg-surface-muted disabled:opacity-50 text-ink font-semibold px-4 py-2.5 text-sm cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              Imprimir
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
