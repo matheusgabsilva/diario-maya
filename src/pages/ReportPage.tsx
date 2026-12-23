@@ -193,9 +193,13 @@ export function ReportPage() {
                 Prontuário de Acompanhamento — {report.profile.name}
               </h2>
               <p className="text-sm text-ink-muted mt-0.5">
-                {report.profile.breed ? `${report.profile.breed} · ` : ""}
-                {report.profile.birth_date ? `Nasc.: ${formatDate(report.profile.birth_date)} · ` : ""}
-                {report.weights[0] ? `Último peso: ${report.weights[0].weight_kg.toFixed(1)} kg` : ""}
+                {[
+                  report.profile.breed,
+                  report.profile.birth_date ? `Nasc.: ${formatDate(report.profile.birth_date)}` : "",
+                  report.weights[0] ? `Último peso: ${report.weights[0].weight_kg.toFixed(1)} kg` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
               {report.profile.allergies && (
                 <p className="text-xs text-danger mt-1 font-medium">
@@ -265,19 +269,24 @@ export function ReportPage() {
                   {(() => {
                     const maxCount = Math.max(...monthlyChart.map((b) => b.count), 1);
                     return monthlyChart.map((b) => {
-                      const heightPct = Math.max(10, Math.round((b.count / maxCount) * 100));
+                      const heightPct = Math.max(12, Math.round((b.count / maxCount) * 100));
+                      const fillColor = b.prolonged > 0 ? "var(--color-danger)" : "var(--color-primary)";
                       return (
                         <div key={b.label} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
                           <span className="font-mono text-xs font-semibold text-ink tabular-nums">
                             {b.count}
                           </span>
-                          <div
-                            className={`w-full max-w-12 rounded-t-md ${
-                              b.prolonged > 0 ? "bg-danger" : "bg-primary"
-                            }`}
-                            style={{ height: `${heightPct}%` }}
-                            title={`${b.label}: ${b.count} crise(s)`}
-                          />
+                          <div className="w-full max-w-12 flex items-end" style={{ height: `${heightPct}%` }}>
+                            <svg
+                              viewBox="0 0 48 100"
+                              preserveAspectRatio="none"
+                              className="w-full h-full rounded-t-md print-color-exact"
+                              aria-label={`${b.label}: ${b.count} crise(s)`}
+                              role="img"
+                            >
+                              <rect x="0" y="0" width="48" height="100" rx="6" ry="6" fill={fillColor} />
+                            </svg>
+                          </div>
                           <span className="text-[11px] font-medium text-ink-muted">{b.label}</span>
                         </div>
                       );
