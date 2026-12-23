@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { Scale, Pill, Stethoscope, Plus, ExternalLink, Trash2, Sparkles, Check, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Scale, Pill, Stethoscope, Plus, ExternalLink, Trash2, Check } from "lucide-react";
+import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
 import { apiFetch } from "../lib/api.ts";
 import {
   CHANGE_TYPE_LABELS,
@@ -17,14 +18,6 @@ import type {
   User,
   WeightLog,
 } from "../types.ts";
-
-interface ScannedMedDraft {
-  checked: boolean;
-  name: string;
-  dosage: string;
-  schedule_text: string;
-  notes: string;
-}
 
 interface RecordPageProps {
   user: User;
@@ -52,10 +45,6 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
     reason: "",
   });
   const [savingMed, setSavingMed] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const [scanDrafts, setScanDrafts] = useState<ScannedMedDraft[] | null>(null);
-  const [savingDrafts, setSavingDrafts] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [adjustingId, setAdjustingId] = useState<number | null>(null);
   const [adjustForm, setAdjustForm] = useState({
     change_type: "ajuste" as "aumento" | "reducao" | "troca" | "suspensao" | "ajuste",
@@ -137,78 +126,6 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
     }
   }
 
-  async function handleScanFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    setError("");
-    setScanning(true);
-    setScanDrafts(null);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch("/api/medications/scan", {
-        method: "POST",
-        body: formData,
-        credentials: "same-origin",
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        medications?: Array<{ name: string; dosage: string; schedule_text: string; notes: string }>;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(json.error || "Não foi possível ler a receita.");
-      }
-      const meds = json.medications ?? [];
-      if (meds.length === 0) {
-        setError("Nenhum medicamento legível foi encontrado nessa imagem/PDF. Tente uma foto mais nítida ou adicione manualmente.");
-        return;
-      }
-      setScanDrafts(meds.map((m) => ({ ...m, checked: true })));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao analisar receita.");
-    } finally {
-      setScanning(false);
-    }
-  }
-
-  async function handleSaveScanDrafts() {
-    if (!scanDrafts) return;
-    const selected = scanDrafts.filter((d) => d.checked && d.name.trim());
-    if (selected.length === 0) {
-      setError("Selecione pelo menos um medicamento para salvar.");
-      return;
-    }
-
-    setError("");
-    setSavingDrafts(true);
-    try {
-      const today = toLocalDateInput();
-      for (const item of selected) {
-        await apiFetch("/api/medications", {
-          method: "POST",
-          body: JSON.stringify({
-            name: item.name.trim(),
-            dosage: item.dosage.trim() || "Conforme receita",
-            schedule_text: item.schedule_text.trim(),
-            notes: item.notes.trim(),
-            started_at: today,
-            reason: "Importado via leitura de receita (IA)",
-          }),
-        });
-      }
-      setScanDrafts(null);
-      onChanged();
-      await loadAll();
-      flash(`${selected.length} medicamento(s) salvo(s) com sucesso.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao salvar medicamentos.");
-    } finally {
-      setSavingDrafts(false);
-    }
-  }
-
   async function handleAdjustMedication(e: React.FormEvent, medId: number) {
     e.preventDefault();
     setError("");
@@ -252,9 +169,14 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
 
   async function handleDeleteWeight(id: number) {
     if (!window.confirm("Excluir este registro de peso?")) return;
-    await apiFetch(`/api/weights/${id}`, { method: "DELETE" });
-    onChanged();
-    await loadAll();
+    setError("");
+    try {
+      await apiFetch(`/api/weights/${id}`, { method: "DELETE" });
+      onChanged();
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao excluir peso.");
+    }
   }
 
   async function handleAddExam(e: React.FormEvent) {
@@ -285,8 +207,13 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
 
   async function handleDeleteExam(id: number) {
     if (!window.confirm("Excluir este registro de exame/consulta?")) return;
-    await apiFetch(`/api/exams/${id}`, { method: "DELETE" });
-    await loadAll();
+    setError("");
+    try {
+      await apiFetch(`/api/exams/${id}`, { method: "DELETE" });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao excluir exame/consulta.");
+    }
   }
 
   const activeMeds = medications.filter((m) => m.active === 1);
@@ -345,23 +272,15 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
               <Pill className="w-4 h-4 text-primary" />
               Medicações Contínuas Ativas
             </h2>
-            <div className="flex items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*,application/pdf"
-                className="hidden"
-                onChange={(e) => void handleScanFile(e)}
+            <div className="flex flex-wrap items-center gap-2">
+              <PrescriptionScanner
+                onError={(msg) => setError(msg)}
+                onSaved={async (count) => {
+                  onChanged();
+                  await loadAll();
+                  flash(`${count} medicamento(s) salvo(s) com sucesso.`);
+                }}
               />
-              <button
-                type="button"
-                disabled={scanning}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary-soft hover:bg-primary/15 disabled:opacity-60 text-primary text-xs font-semibold px-2.5 py-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {scanning ? "Lendo receita..." : "Ler receita (IA)"}
-              </button>
               <button
                 type="button"
                 onClick={() => setShowMedForm((v) => !v)}
@@ -372,109 +291,6 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
               </button>
             </div>
           </div>
-
-          {scanDrafts && (
-            <div className="rounded-xl border border-primary/30 bg-primary-soft/40 p-3.5 space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-primary">Revise os medicamentos encontrados</div>
-                  <p className="text-[11px] text-ink-muted">
-                    Confira nome, dose e horário contra a receita original antes de salvar.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setScanDrafts(null)}
-                  aria-label="Descartar leitura"
-                  className="p-1 rounded-md text-ink-muted hover:text-ink cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="space-y-2">
-                {scanDrafts.map((draft, idx) => (
-                  <div key={idx} className="rounded-lg bg-surface border border-border p-2.5 space-y-2">
-                    <label className="flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={draft.checked}
-                        onChange={(e) =>
-                          setScanDrafts((prev) =>
-                            prev ? prev.map((it, i) => (i === idx ? { ...it, checked: e.target.checked } : it)) : prev
-                          )
-                        }
-                        className="w-4 h-4 rounded"
-                      />
-                      Incluir este medicamento
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={draft.name}
-                        onChange={(e) =>
-                          setScanDrafts((prev) =>
-                            prev ? prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it)) : prev
-                          )
-                        }
-                        placeholder="Nome"
-                        className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-ink"
-                      />
-                      <input
-                        type="text"
-                        value={draft.dosage}
-                        onChange={(e) =>
-                          setScanDrafts((prev) =>
-                            prev ? prev.map((it, i) => (i === idx ? { ...it, dosage: e.target.value } : it)) : prev
-                          )
-                        }
-                        placeholder="Dose"
-                        className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-ink"
-                      />
-                      <input
-                        type="text"
-                        value={draft.schedule_text}
-                        onChange={(e) =>
-                          setScanDrafts((prev) =>
-                            prev ? prev.map((it, i) => (i === idx ? { ...it, schedule_text: e.target.value } : it)) : prev
-                          )
-                        }
-                        placeholder="Horários / frequência"
-                        className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-ink"
-                      />
-                      <input
-                        type="text"
-                        value={draft.notes}
-                        onChange={(e) =>
-                          setScanDrafts((prev) =>
-                            prev ? prev.map((it, i) => (i === idx ? { ...it, notes: e.target.value } : it)) : prev
-                          )
-                        }
-                        placeholder="Observações"
-                        className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-ink"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setScanDrafts(null)}
-                  className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs font-medium text-ink cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={savingDrafts}
-                  onClick={() => void handleSaveScanDrafts()}
-                  className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
-                >
-                  {savingDrafts ? "Salvando..." : "Salvar selecionadas"}
-                </button>
-              </div>
-            </div>
-          )}
 
           {showMedForm && (
             <form onSubmit={handleAddMedication} className="rounded-xl border border-border bg-surface-muted/40 p-3.5 space-y-2.5">

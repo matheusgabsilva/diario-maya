@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Save, Plus, Download, UserPlus, KeyRound, ShieldCheck, Check } from "lucide-react";
+import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
 import { apiFetch } from "../lib/api.ts";
 import { exportSeizuresToCsv, formatDate, toLocalDateInput } from "../lib/format.ts";
 import type { Medication, PetProfile, Seizure, User, UserRole } from "../types.ts";
@@ -184,26 +185,36 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
   }
 
   async function downloadJsonBackup() {
-    const data = await apiFetch<Record<string, unknown>>("/api/admin/export");
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `backup-maya-${toLocalDateInput()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setError("");
+    try {
+      const data = await apiFetch<Record<string, unknown>>("/api/admin/export");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `backup-maya-${toLocalDateInput()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao gerar backup JSON.");
+    }
   }
 
   async function downloadCsvSeizures() {
-    const res = await apiFetch<{ seizures: Seizure[] }>("/api/seizures");
-    const csv = exportSeizuresToCsv(res.seizures);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `crises-maya-${toLocalDateInput()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setError("");
+    try {
+      const res = await apiFetch<{ seizures: Seizure[] }>("/api/seizures");
+      const csv = exportSeizuresToCsv(res.seizures);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `crises-maya-${toLocalDateInput()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao exportar CSV.");
+    }
   }
 
   return (
@@ -368,7 +379,17 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       {section === "meds" && (
         <div className="space-y-4">
           <form onSubmit={addMedication} className="bg-surface border border-border rounded-2xl p-5 space-y-3">
-            <h2 className="text-base font-bold text-ink">Adicionar Medicação Contínua</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-ink">Adicionar Medicação Contínua</h2>
+              <PrescriptionScanner
+                onError={(msg) => setError(msg)}
+                onSaved={async (count) => {
+                  onUpdated();
+                  await loadAdminData();
+                  flash(`${count} medicamento(s) salvo(s) com sucesso.`);
+                }}
+              />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input
                 type="text"

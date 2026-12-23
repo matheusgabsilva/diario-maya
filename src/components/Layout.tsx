@@ -57,6 +57,7 @@ export function Layout({ user, petName, activeTab, onChangeTab, onLogout, childr
                 <button
                   key={item.id}
                   type="button"
+                  aria-current={active ? "page" : undefined}
                   onClick={() => onChangeTab(item.id)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                     active
@@ -103,6 +104,7 @@ export function Layout({ user, petName, activeTab, onChangeTab, onLogout, childr
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={() => onChangeTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-2.5 rounded-xl text-[11px] font-medium transition-colors cursor-pointer ${
                   active ? "text-primary bg-primary-soft/70" : "text-ink-muted"

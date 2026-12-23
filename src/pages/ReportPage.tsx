@@ -74,6 +74,14 @@ export function ReportPage() {
     return Array.from(buckets.values());
   }, [report]);
 
+  const todayStr = toLocalDateInput();
+  const presets = [
+    { label: "Últimos 30 dias", from: daysAgoInput(30), to: todayStr },
+    { label: "Últimos 90 dias", from: daysAgoInput(90), to: todayStr },
+    { label: "Este mês", from: firstDayOfMonthInput(), to: todayStr },
+    { label: "Todo o histórico", from: "", to: "" },
+  ];
+
   function applyPreset(presetFrom: string, presetTo: string) {
     setFrom(presetFrom);
     setTo(presetTo);
@@ -102,34 +110,24 @@ export function ReportPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => applyPreset(daysAgoInput(30), toLocalDateInput())}
-            className="px-3 py-1.5 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-medium text-ink cursor-pointer"
-          >
-            Últimos 30 dias
-          </button>
-          <button
-            type="button"
-            onClick={() => applyPreset(daysAgoInput(90), toLocalDateInput())}
-            className="px-3 py-1.5 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-medium text-ink cursor-pointer"
-          >
-            Últimos 90 dias
-          </button>
-          <button
-            type="button"
-            onClick={() => applyPreset(firstDayOfMonthInput(), toLocalDateInput())}
-            className="px-3 py-1.5 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-medium text-ink cursor-pointer"
-          >
-            Este mês
-          </button>
-          <button
-            type="button"
-            onClick={() => applyPreset("", "")}
-            className="px-3 py-1.5 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-medium text-ink cursor-pointer"
-          >
-            Todo o histórico
-          </button>
+          {presets.map((preset) => {
+            const active = from === preset.from && to === preset.to;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                aria-pressed={active}
+                onClick={() => applyPreset(preset.from, preset.to)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  active
+                    ? "bg-primary-soft border-primary text-primary font-semibold"
+                    : "border-border bg-surface hover:bg-surface-muted text-ink"
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">

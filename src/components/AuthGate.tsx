@@ -284,7 +284,7 @@ function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
                 setPin(e.target.value.replace(/\D/g, "").slice(0, 6));
               }}
               placeholder="4 a 6 dígitos"
-              className="w-full text-center font-mono text-xl tracking-[0.45em] rounded-xl border border-border bg-surface-muted/60 px-4 py-3 text-ink"
+              className="w-full text-center font-mono text-xl tracking-[0.45em] rounded-xl border border-border bg-surface-muted/60 px-4 py-3 text-ink placeholder:text-ink-muted placeholder:tracking-normal placeholder:text-sm"
             />
           </div>
 
@@ -295,7 +295,7 @@ function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
                 key={d}
                 type="button"
                 onClick={() => appendDigit(d)}
-                className="h-12 rounded-xl border border-border bg-surface hover:bg-surface-muted active:scale-[0.96] active:bg-surface-muted/80 font-mono text-lg font-semibold text-ink transition-transform transition-colors cursor-pointer"
+                className="h-12 rounded-xl border border-border bg-surface hover:bg-surface-muted active:scale-[0.96] active:bg-surface-muted/80 font-mono text-lg font-semibold text-ink transition-[transform,background-color] cursor-pointer"
               >
                 {d}
               </button>

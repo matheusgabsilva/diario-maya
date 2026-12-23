@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Search, Video, Pencil, Trash2, AlertTriangle } from "lucide-react";
 import { apiFetch } from "../lib/api.ts";
-import { SEIZURE_TYPE_LABELS, formatDateTime } from "../lib/format.ts";
+import { SEIZURE_TYPE_LABELS, formatDateTime, safeExternalUrl } from "../lib/format.ts";
 import type { Seizure, SeizureType, User } from "../types.ts";
 
 interface HistoryPageProps {
@@ -63,6 +63,25 @@ export function HistoryPage({
       setError(err instanceof Error ? err.message : "Erro ao excluir.");
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  const hasFilters = Boolean(from || to || type || q.trim());
+
+  async function clearFilters() {
+    setFrom("");
+    setTo("");
+    setType("");
+    setQ("");
+    setLoading(true);
+    setError("");
+    try {
+      const res = await apiFetch<{ seizures: Seizure[] }>("/api/seizures");
+      setSeizures(res.seizures);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao carregar histórico.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -158,6 +177,15 @@ export function HistoryPage({
           >
             Filtrar
           </button>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={() => void clearFilters()}
+              className="px-3 py-2 rounded-xl border border-border bg-surface hover:bg-surface-muted text-sm font-medium text-ink-muted hover:text-ink cursor-pointer shrink-0"
+            >
+              Limpar
+            </button>
+          )}
         </div>
       </form>
 
@@ -218,11 +246,11 @@ export function HistoryPage({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    {s.video_url && (
+                    {safeExternalUrl(s.video_url) && (
                       <a
-                        href={s.video_url}
+                        href={safeExternalUrl(s.video_url)!}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-primary-soft text-primary text-xs font-semibold hover:bg-primary/15"
                       >
                         <Video className="w-3.5 h-3.5" />
