@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ShieldCheck, Delete, ArrowRight, HeartPulse } from "lucide-react";
+import { ShieldCheck, Delete, ArrowRight } from "lucide-react";
 import { apiFetch } from "../lib/api.ts";
 import type { User } from "../types.ts";
 
@@ -45,9 +45,11 @@ function InitialSetupForm({ onDone }: { onDone: (user: User) => void }) {
     <div className="min-h-screen bg-canvas flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md bg-surface border border-border rounded-2xl p-6 sm:p-8 shadow-sm">
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-primary-soft text-primary flex items-center justify-center">
-            <HeartPulse className="w-5 h-5" />
-          </div>
+          <img
+            src="/maya-logo.png"
+            alt="Maya"
+            className="w-12 h-12 object-contain shrink-0"
+          />
           <div>
             <h1 className="text-xl font-bold text-ink leading-tight">Configuração Inicial</h1>
             <p className="text-sm text-ink-muted">Crie o primeiro acesso Admin e a ficha base</p>
@@ -217,9 +219,11 @@ function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
     <div className="min-h-screen bg-canvas flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-md bg-surface border border-border rounded-2xl p-6 sm:p-8 shadow-sm">
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-primary-soft text-primary flex items-center justify-center">
-            <HeartPulse className="w-5 h-5" />
-          </div>
+          <img
+            src="/maya-logo.png"
+            alt="Maya"
+            className="w-12 h-12 object-contain shrink-0"
+          />
           <div>
             <h1 className="text-xl font-bold text-ink leading-tight">Diário da Maya</h1>
             <p className="text-sm text-ink-muted">Selecione seu nome e digite o PIN</p>

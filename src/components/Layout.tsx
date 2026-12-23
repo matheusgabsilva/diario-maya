@@ -6,7 +6,6 @@ import {
   FileText,
   Settings,
   LogOut,
-  HeartPulse,
   ShieldCheck,
 } from "lucide-react";
 import type { User } from "../types.ts";
@@ -38,9 +37,11 @@ export function Layout({ user, petName, activeTab, onChangeTab, onLogout, childr
       <header className="no-print sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-border">
         <div className="max-w-5xl mx-auto px-4 h-15 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
-              <HeartPulse className="w-4 h-4" />
-            </div>
+            <img
+              src="/maya-logo.png"
+              alt={`Logo da ${petName || "Maya"}`}
+              className="w-9 h-9 object-contain shrink-0"
+            />
             <div className="min-w-0">
               <div className="font-bold text-sm sm:text-base text-ink truncate">
                 Diário da {petName || "Maya"}

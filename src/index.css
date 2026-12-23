@@ -9,15 +9,15 @@
 @theme {
   --font-sans: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-canvas: #FAF9F6;
+  --color-canvas: #FBF7F2;
   --color-surface: #FFFFFF;
-  --color-surface-muted: #F3F0EA;
-  --color-border: #E5E0D5;
-  --color-ink: #191815;
-  --color-ink-muted: #5C584F;
-  --color-primary: #0D6E6E;
-  --color-primary-hover: #0A5858;
-  --color-primary-soft: #EBF5F5;
+  --color-surface-muted: #F4ECE1;
+  --color-border: #E7DAC9;
+  --color-ink: #241A14;
+  --color-ink-muted: #675548;
+  --color-primary: #A65226;
+  --color-primary-hover: #8B431E;
+  --color-primary-soft: #F9EDE4;
   --color-danger: #B42318;
   --color-danger-soft: #FEF3F2;
   --color-warning: #B45309;
@@ -41,7 +41,7 @@
   }
 
   ::selection {
-    background-color: #C7E3E3;
+    background-color: #F2D5BE;
     color: var(--color-ink);
   }
 
@@ -106,7 +106,7 @@
   }
 
   a {
-    color: #0D6E6E !important;
+    color: #8B431E !important;
     text-decoration: underline !important;
   }
 }
