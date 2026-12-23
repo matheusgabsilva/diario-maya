@@ -1,0 +1,49 @@
+{
+  "name": "diario-maya",
+  "version": "1.0.0",
+  "description": "Diário clínico para acompanhamento de crises convulsivas da Maya",
+  "private": true,
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "npm run build && vite preview",
+    "typecheck": "tsc -b",
+    "cf-typegen": "cf workers types",
+    "db:migrate:local": "cf d1 migrations apply 195daa15-61a7-4ca1-8b42-a3c3237c2ca1 --local",
+    "db:migrate:remote": "cf d1 migrations apply 195daa15-61a7-4ca1-8b42-a3c3237c2ca1",
+    "deploy": "cf deploy"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matheusgabsilva/diario-maya.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/matheusgabsilva/diario-maya/issues"
+  },
+  "homepage": "https://github.com/matheusgabsilva/diario-maya#readme",
+  "dependencies": {
+    "hono": "^5.0.5",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/public-sans": "^5.3.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "cf": "^1.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

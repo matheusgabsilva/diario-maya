@@ -1,0 +1,2 @@
+# Copie para .dev.vars e defina um segredo aleatório para assinar sessões locais
+SESSION_SECRET=troque-por-um-segredo-aleatorio-local-com-32-caracteres
