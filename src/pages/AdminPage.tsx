@@ -114,7 +114,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
     e.preventDefault();
     setError("");
     try {
-      await apiFetch("/api/admin/medications", {
+      await apiFetch("/api/medications", {
         method: "POST",
         body: JSON.stringify(newMed),
       });
@@ -138,7 +138,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
     e.preventDefault();
     setError("");
     try {
-      await apiFetch(`/api/admin/medications/${medId}/adjust`, {
+      await apiFetch(`/api/medications/${medId}/adjust`, {
         method: "POST",
         body: JSON.stringify(adjustForm),
       });

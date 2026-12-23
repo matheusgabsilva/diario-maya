@@ -159,23 +159,18 @@ export function HomePage({
               <Pill className="w-4 h-4 text-primary" />
               Medicações Contínuas Atuais
             </h2>
-            {user.role === "admin" && (
-              <button
-                type="button"
-                onClick={() => onOpenTab("admin")}
-                className="text-xs font-medium text-primary hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                Gerenciar no Admin
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => onOpenTab("record")}
+              className="text-xs font-medium text-primary hover:underline cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              Gerenciar
+            </button>
           </div>
 
           {activeMedications.length === 0 ? (
             <p className="text-sm text-ink-muted">
-              Nenhuma medicação cadastrada ainda.{" "}
-              {user.role === "admin"
-                ? "Adicione na aba Admin para todos os familiares consultarem."
-                : "Peça ao administrador para cadastrar o protocolo atual."}
+              Nenhuma medicação cadastrada ainda. Use <strong>Gerenciar</strong> acima para adicionar manualmente ou ler uma receita com IA.
             </p>
           ) : (
             <ul className="divide-y divide-border">

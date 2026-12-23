@@ -4,8 +4,6 @@ import { requireAdmin, requireAuth } from "../lib/auth.ts";
 import { hashPin } from "../lib/crypto.ts";
 import {
   createUserSchema,
-  medicationAdjustSchema,
-  medicationInputSchema,
   profileUpdateSchema,
   updateUserSchema,
 } from "../lib/validation.ts";
@@ -43,85 +41,6 @@ adminRoutes.put("/profile", async (c) => {
     .first();
 
   return c.json({ profile: row });
-});
-
-adminRoutes.post("/medications", async (c) => {
-  const user = c.get("user");
-  const parsed = medicationInputSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) {
-    return c.json({ error: parsed.error.issues[0]?.message ?? "Dados inválidos." }, 400);
-  }
-  const d = parsed.data;
-
-  const med = await c.env.DB.prepare(
-    `INSERT INTO medications (name, dosage, schedule_text, notes, active, started_at)
-     VALUES (?, ?, ?, ?, 1, ?) RETURNING *`
-  )
-    .bind(d.name, d.dosage, d.schedule_text, d.notes, d.started_at)
-    .first<{ id: number; name: string; dosage: string }>();
-
-  if (med) {
-    await c.env.DB.prepare(
-      `INSERT INTO medication_changes (
-        medication_id, medication_name, change_type, previous_dosage, new_dosage, reason, changed_at, recorded_by_id, recorded_by_name
-      ) VALUES (?, ?, 'inicio', '', ?, ?, ?, ?, ?)`
-    )
-      .bind(med.id, med.name, med.dosage, d.reason || "Início do protocolo", d.started_at, user.id, user.name)
-      .run();
-  }
-
-  return c.json({ medication: med }, 201);
-});
-
-adminRoutes.post("/medications/:id/adjust", async (c) => {
-  const user = c.get("user");
-  const id = Number(c.req.param("id"));
-  if (!Number.isInteger(id) || id <= 0) return c.json({ error: "ID inválido." }, 400);
-
-  const existing = await c.env.DB.prepare("SELECT * FROM medications WHERE id = ?")
-    .bind(id)
-    .first<{ id: number; name: string; dosage: string; schedule_text: string; notes: string; active: number }>();
-
-  if (!existing) return c.json({ error: "Medicação não encontrada." }, 404);
-
-  const parsed = medicationAdjustSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) {
-    return c.json({ error: parsed.error.issues[0]?.message ?? "Dados inválidos." }, 400);
-  }
-  const d = parsed.data;
-
-  const nextActive = d.change_type === "suspensao" ? 0 : 1;
-  const nextDosage = d.change_type === "suspensao" ? existing.dosage : (d.new_dosage || existing.dosage);
-  const nextSchedule = d.schedule_text !== undefined ? d.schedule_text : existing.schedule_text;
-  const nextNotes = d.notes !== undefined ? d.notes : existing.notes;
-  const endedAt = d.change_type === "suspensao" ? d.changed_at : null;
-
-  const updated = await c.env.DB.prepare(
-    `UPDATE medications SET dosage = ?, schedule_text = ?, notes = ?, active = ?, ended_at = ?
-     WHERE id = ? RETURNING *`
-  )
-    .bind(nextDosage, nextSchedule, nextNotes, nextActive, endedAt, id)
-    .first();
-
-  await c.env.DB.prepare(
-    `INSERT INTO medication_changes (
-      medication_id, medication_name, change_type, previous_dosage, new_dosage, reason, changed_at, recorded_by_id, recorded_by_name
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      id,
-      existing.name,
-      d.change_type,
-      existing.dosage,
-      d.change_type === "suspensao" ? "Suspensa" : nextDosage,
-      d.reason,
-      d.changed_at,
-      user.id,
-      user.name
-    )
-    .run();
-
-  return c.json({ medication: updated });
 });
 
 adminRoutes.get("/users", async (c) => {
