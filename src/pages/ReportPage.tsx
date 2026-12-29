@@ -1,18 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, Printer } from "lucide-react";
+import { Download, Printer, Share2, Copy, Check, Trash2, Link2 } from "lucide-react";
+import { ReportSheet } from "../components/ReportSheet.tsx";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
-import {
-  CHANGE_TYPE_LABELS,
-  EXAM_KIND_LABELS,
-  SEIZURE_TYPE_LABELS,
-  formatDate,
-  formatDateTime,
-  safeExternalUrl,
-  toLocalDateInput,
-} from "../lib/format.ts";
-import { downloadReportPdf } from "../lib/pdf.ts";
-import type { ReportData } from "../types.ts";
+import { formatDate, toLocalDateInput } from "../lib/format.ts";
+import { buildMonthlyChart, computeSeizurePatterns } from "../lib/patterns.ts";
+import type { ReportData, VetShareLink } from "../types.ts";
 
 function daysAgoInput(days: number): string {
   const d = new Date();
@@ -33,7 +26,16 @@ export function ReportPage() {
   const [includeExams, setIncludeExams] = useState(true);
   const [report, setReport] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
   const [error, setError] = useState("");
+
+  // Compartilhamento com veterinário
+  const [shares, setShares] = useState<VetShareLink[]>([]);
+  const [shareDays, setShareDays] = useState(7);
+  const [shareLabel, setShareLabel] = useState("");
+  const [creatingShare, setCreatingShare] = useState(false);
+  const [latestShareUrl, setLatestShareUrl] = useState("");
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   async function loadReport(nextFrom = from, nextTo = to) {
     setLoading(true);
@@ -52,29 +54,33 @@ export function ReportPage() {
     }
   }
 
+  async function loadShares() {
+    try {
+      const res = await apiFetch<{ shares: VetShareLink[] }>("/api/report/shares");
+      setShares(res.shares);
+    } catch {
+      // Falha silenciosa ao listar links secundários
+    }
+  }
+
   useEffect(() => {
     void loadReport(from, to);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to]);
 
-  const monthlyChart = useMemo(() => {
-    if (!report) return [];
-    const buckets = new Map<string, { label: string; count: number; prolonged: number }>();
-    const asc = [...report.seizures].sort(
-      (a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime()
-    );
-    for (const s of asc) {
-      const d = new Date(s.occurred_at);
-      if (Number.isNaN(d.getTime())) continue;
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      const label = new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit" }).format(d);
-      const curr = buckets.get(key) ?? { label, count: 0, prolonged: 0 };
-      curr.count += 1;
-      if (s.alerts.prolonged) curr.prolonged += 1;
-      buckets.set(key, curr);
-    }
-    return Array.from(buckets.values());
-  }, [report]);
+  useEffect(() => {
+    void loadShares();
+  }, []);
+
+  const monthlyChart = useMemo(
+    () => (report ? buildMonthlyChart(report.seizures, report.medicationChanges) : []),
+    [report]
+  );
+
+  const patterns = useMemo(
+    () => (report ? computeSeizurePatterns(report.seizures) : { topTriggers: [], timeOfDay: [] }),
+    [report]
+  );
 
   const todayStr = toLocalDateInput();
   const presets = [
@@ -89,6 +95,54 @@ export function ReportPage() {
     setTo(presetTo);
   }
 
+  async function handleCreateShare() {
+    if (creatingShare) return;
+    setCreatingShare(true);
+    setError("");
+    try {
+      const res = await apiFetch<{ share: VetShareLink; token: string }>("/api/report/share", {
+        method: "POST",
+        body: JSON.stringify({
+          label: shareLabel.trim(),
+          from,
+          to,
+          includeWeights,
+          includeExams,
+          expiresInDays: shareDays,
+        }),
+      });
+      const fullUrl = `${window.location.origin}/?vet=${encodeURIComponent(res.token)}`;
+      setLatestShareUrl(fullUrl);
+      setShareLabel("");
+      setCopiedUrl(false);
+      await loadShares();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao gerar link de compartilhamento.");
+    } finally {
+      setCreatingShare(false);
+    }
+  }
+
+  async function handleCopyLatest() {
+    if (!latestShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(latestShareUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      // Fallback: usuário copia manualmente do input
+    }
+  }
+
+  async function handleRevokeShare(id: number) {
+    try {
+      await apiFetch(`/api/report/shares/${id}`, { method: "DELETE" });
+      await loadShares();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao revogar link.");
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Barra de controle (oculta na impressão) */}
@@ -97,25 +151,29 @@ export function ReportPage() {
           <div>
             <h1 className="text-xl font-bold text-ink">Relatório para o Veterinário</h1>
             <p className="text-sm text-ink-muted">
-              Filtre o período e clique em Imprimir / Salvar PDF para gerar o prontuário em A4
+              Filtre o período, baixe o prontuário em PDF ou gere um link temporário para a consulta
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                if (!report) return;
+              onClick={async () => {
+                if (!report || generatingPdf) return;
+                setGeneratingPdf(true);
                 try {
+                  const { downloadReportPdf } = await import("../lib/pdf.ts");
                   downloadReportPdf(report, monthlyChart, { includeWeights, includeExams });
                 } catch (err) {
                   setError(err instanceof Error ? err.message : "Erro ao gerar PDF.");
+                } finally {
+                  setGeneratingPdf(false);
                 }
               }}
-              disabled={loading || !report}
+              disabled={loading || !report || generatingPdf}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-50 text-white font-semibold px-5 py-2.5 text-sm cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              Baixar PDF
+              {generatingPdf ? "Gerando PDF..." : "Baixar PDF"}
             </button>
             <button
               type="button"
@@ -194,6 +252,101 @@ export function ReportPage() {
             Incluir exames e consultas
           </label>
         </div>
+
+        {/* Compartilhamento com Veterinário */}
+        <div className="pt-4 border-t border-border space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Share2 className="w-4 h-4 text-primary" />
+              <span className="text-sm font-semibold text-ink">
+                Link temporário somente leitura para o Veterinário
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <input
+              type="text"
+              value={shareLabel}
+              onChange={(e) => setShareLabel(e.target.value)}
+              placeholder="Identificação (ex.: Consulta Neuro)"
+              maxLength={80}
+              className="sm:col-span-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs text-ink"
+            />
+            <select
+              value={shareDays}
+              onChange={(e) => setShareDays(Number(e.target.value))}
+              aria-label="Validade do link"
+              className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-ink"
+            >
+              <option value={1}>Válido por 1 dia</option>
+              <option value={7}>Válido por 7 dias</option>
+              <option value={15}>Válido por 15 dias</option>
+              <option value={30}>Válido por 30 dias</option>
+            </select>
+            <button
+              type="button"
+              disabled={creatingShare}
+              onClick={() => void handleCreateShare()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-primary/40 bg-primary-soft hover:bg-primary/15 disabled:opacity-50 text-primary text-xs font-semibold px-3 py-2 cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              {creatingShare ? "Gerando..." : "Gerar link"}
+            </button>
+          </div>
+
+          {latestShareUrl && (
+            <div className="rounded-xl bg-success-soft border border-success/25 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <input
+                type="text"
+                readOnly
+                value={latestShareUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="Link gerado para o veterinário"
+                className="flex-1 bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-ink"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCopyLatest()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-success text-white text-xs font-semibold px-3 py-1.5 cursor-pointer shrink-0"
+              >
+                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedUrl ? "Copiado!" : "Copiar link"}
+              </button>
+            </div>
+          )}
+
+          {shares.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                Links ativos ({shares.length})
+              </div>
+              <ul className="divide-y divide-border rounded-xl border border-border px-3">
+                {shares.map((sh) => (
+                  <li key={sh.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-ink">
+                        {sh.label || "Prontuário compartilhado"}
+                      </span>
+                      <span className="text-ink-muted">
+                        {" "}· expira em {formatDate(sh.expires_at.slice(0, 10))} · por {sh.created_by_name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeShare(sh.id)}
+                      title="Revogar link"
+                      aria-label="Revogar link"
+                      className="p-1.5 rounded-lg text-ink-muted hover:text-danger hover:bg-danger-soft cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
       </section>
 
       {error && (
@@ -205,300 +358,13 @@ export function ReportPage() {
       {error && !report ? null : loading || !report ? (
         <div className="h-64 rounded-2xl bg-surface border border-border animate-pulse" />
       ) : (
-        <div className="print-sheet bg-surface border border-border rounded-2xl p-6 sm:p-8 space-y-6">
-          {report.limits &&
-            (report.limits.seizures.truncated ||
-              report.limits.medicationChanges.truncated ||
-              report.limits.weights.truncated ||
-              report.limits.exams.truncated) && (
-              <div className="no-print rounded-xl bg-warning-soft border border-warning/30 px-4 py-2.5 text-xs text-warning">
-                Parte do histórico atingiu o limite seguro de exibição para este período. Reduza o intervalo de datas para ver todos os registros.
-              </div>
-            )}
-          {/* Cabeçalho do Prontuário */}
-          <header className="border-b border-border pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <div>
-              <h2 className="text-xl font-bold text-ink">
-                Prontuário de Acompanhamento — {report.profile.name}
-              </h2>
-              <p className="text-sm text-ink-muted mt-0.5">
-                {[
-                  report.profile.breed,
-                  report.profile.birth_date ? `Nasc.: ${formatDate(report.profile.birth_date)}` : "",
-                  (report.latestWeight ?? report.weights[0])
-                    ? `Último peso: ${(report.latestWeight ?? report.weights[0]).weight_kg.toFixed(1)} kg`
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              {report.profile.allergies && (
-                <p className="text-xs text-danger mt-1 font-medium">
-                  Alergias / restrições: {report.profile.allergies}
-                </p>
-              )}
-            </div>
-
-            <div className="text-xs text-ink-muted sm:text-right space-y-0.5 shrink-0">
-              <div>
-                <strong className="text-ink">Período:</strong>{" "}
-                {report.period.from ? formatDate(report.period.from) : "Início"} até{" "}
-                {report.period.to ? formatDate(report.period.to) : "Hoje"}
-              </div>
-              <div>
-                <strong className="text-ink">Gerado em:</strong> {formatDateTime(report.generatedAt)}
-              </div>
-              {report.profile.vet_name && (
-                <div>
-                  <strong className="text-ink">Veterinário:</strong> {report.profile.vet_name}
-                </div>
-              )}
-            </div>
-          </header>
-
-          {/* Resumo Numérico */}
-          <section className="print-break-avoid space-y-2.5">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
-              Resumo do Período
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-border p-3">
-                <div className="text-xs text-ink-muted">Total de crises</div>
-                <div className="font-mono text-xl font-bold text-ink tabular-nums">
-                  {report.summary.totalSeizures}
-                </div>
-              </div>
-              <div className="rounded-xl border border-border p-3">
-                <div className="text-xs text-ink-muted">Duração média</div>
-                <div className="font-mono text-xl font-bold text-ink tabular-nums">
-                  {report.summary.avgDurationMin !== null ? `${report.summary.avgDurationMin} min` : "—"}
-                </div>
-              </div>
-              <div className="rounded-xl border border-border p-3">
-                <div className="text-xs text-ink-muted">Intervalo médio</div>
-                <div className="font-mono text-xl font-bold text-ink tabular-nums">
-                  {report.summary.avgIntervalDays !== null ? `${report.summary.avgIntervalDays} d` : "—"}
-                </div>
-              </div>
-              <div className="rounded-xl border border-border p-3">
-                <div className="text-xs text-ink-muted">Alertas (&gt;5m / cluster)</div>
-                <div className="font-mono text-xl font-bold text-ink tabular-nums">
-                  {report.summary.prolongedCount} / {report.summary.clusterCount}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Gráfico simples de evolução mensal */}
-          {monthlyChart.length > 0 && (
-            <section className="print-break-avoid space-y-2.5">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
-                Frequência Mensal no Período
-              </h3>
-              <div className="rounded-xl border border-border p-4">
-                <div className="flex items-end gap-3 h-36 pt-4">
-                  {(() => {
-                    const maxCount = Math.max(...monthlyChart.map((b) => b.count), 1);
-                    return monthlyChart.map((b) => {
-                      const heightPct = Math.max(12, Math.round((b.count / maxCount) * 100));
-                      const fillColor = b.prolonged > 0 ? "var(--color-danger)" : "var(--color-primary)";
-                      return (
-                        <div key={b.label} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
-                          <span className="font-mono text-xs font-semibold text-ink tabular-nums">
-                            {b.count}
-                          </span>
-                          <div className="w-full max-w-12 flex items-end" style={{ height: `${heightPct}%` }}>
-                            <svg
-                              viewBox="0 0 48 100"
-                              preserveAspectRatio="none"
-                              className="w-full h-full rounded-t-md print-color-exact"
-                              aria-label={`${b.label}: ${b.count} crise(s)`}
-                              role="img"
-                            >
-                              <rect x="0" y="0" width="48" height="100" rx="6" ry="6" fill={fillColor} />
-                            </svg>
-                          </div>
-                          <span className="text-[11px] font-medium text-ink-muted">{b.label}</span>
-                        </div>
-                      );
-                    });
-                  })()}
-                </div>
-              </div>
-            </section>
-          )}
-
-          {/* Tratamento Vigente & Ajustes no Período */}
-          <section className="print-break-avoid grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
-                Medicações Contínuas Atuais
-              </h3>
-              {report.activeMedications.length === 0 ? (
-                <p className="text-sm text-ink-muted">Nenhuma medicação contínua registrada.</p>
-              ) : (
-                <ul className="border border-border rounded-xl divide-y divide-border text-sm">
-                  {report.activeMedications.map((m) => (
-                    <li key={m.id} className="px-3.5 py-2.5 flex items-baseline justify-between gap-2">
-                      <div>
-                        <span className="font-semibold text-ink">{m.name}</span>
-                        {m.schedule_text && (
-                          <span className="block text-xs text-ink-muted">{m.schedule_text}</span>
-                        )}
-                      </div>
-                      <span className="font-mono text-xs font-semibold text-ink shrink-0">{m.dosage}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
-                Ajustes de Dose no Período
-              </h3>
-              {report.medicationChanges.length === 0 ? (
-                <p className="text-sm text-ink-muted">Sem ajustes de dose no intervalo selecionado.</p>
-              ) : (
-                <ul className="border border-border rounded-xl divide-y divide-border text-sm">
-                  {report.medicationChanges.map((ch) => (
-                    <li key={ch.id} className="px-3.5 py-2.5">
-                      <div className="flex justify-between gap-2">
-                        <span className="font-semibold text-ink">
-                          {ch.medication_name} ({CHANGE_TYPE_LABELS[ch.change_type]})
-                        </span>
-                        <span className="font-mono text-xs text-ink-muted">{formatDate(ch.changed_at)}</span>
-                      </div>
-                      <div className="text-xs text-ink-muted">
-                        {ch.previous_dosage ? `${ch.previous_dosage} → ` : ""}
-                        {ch.new_dosage}
-                        {ch.reason ? ` · ${ch.reason}` : ""}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
-
-          {/* Histórico Cronológico de Crises */}
-          <section className="space-y-3">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
-              Registro Detalhado de Crises ({report.seizures.length})
-            </h3>
-            {report.seizures.length === 0 ? (
-              <p className="text-sm text-ink-muted">Nenhuma crise registrada no período.</p>
-            ) : (
-              <div className="space-y-2.5">
-                {report.seizures.map((s) => (
-                  <div
-                    key={s.id}
-                    className="print-break-avoid rounded-xl border border-border p-3.5 text-sm space-y-1.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-bold text-ink tabular-nums">
-                          {formatDateTime(s.occurred_at)}
-                        </span>
-                        <span className="font-mono text-xs px-2 py-0.5 rounded bg-surface-muted text-ink">
-                          {s.duration_minutes ? `${s.duration_minutes} min` : s.duration_bucket}
-                        </span>
-                        <span className="font-medium text-ink">
-                          {SEIZURE_TYPE_LABELS[s.seizure_type]}
-                        </span>
-                        {s.alerts.prolonged && (
-                          <span className="text-xs font-semibold text-danger">[&gt; 5 min]</span>
-                        )}
-                        {s.alerts.cluster24h && (
-                          <span className="text-xs font-semibold text-warning">[Cluster 24h]</span>
-                        )}
-                      </div>
-                      <span className="text-xs text-ink-muted">Por: {s.recorded_by_name}</span>
-                    </div>
-
-                    {s.signs.length > 0 && (
-                      <div className="text-xs text-ink">
-                        <strong>Sinais:</strong> {s.signs.join(", ")}
-                      </div>
-                    )}
-                    {(s.triggers.length > 0 || s.pre_ictal) && (
-                      <div className="text-xs text-ink-muted">
-                        <strong>Antes:</strong> {s.triggers.join(", ")}
-                        {s.triggers.length > 0 && s.pre_ictal ? " — " : ""}
-                        {s.pre_ictal}
-                      </div>
-                    )}
-                    {(s.post_ictal || s.recovery_minutes !== null) && (
-                      <div className="text-xs text-ink-muted">
-                        <strong>Depois:</strong> {s.post_ictal}
-                        {s.recovery_minutes !== null ? ` (~${s.recovery_minutes} min)` : ""}
-                      </div>
-                    )}
-                    {s.rescue_given && (
-                      <div className="text-xs text-warning font-medium">
-                        <strong>Resgate aplicado:</strong> {s.rescue_details || "Sim"}
-                      </div>
-                    )}
-                    {s.notes && <div className="text-xs text-ink-muted">Obs.: {s.notes}</div>}
-                    {safeExternalUrl(s.video_url) && (
-                      <div className="text-xs">
-                        <strong>Vídeo:</strong>{" "}
-                        <a href={safeExternalUrl(s.video_url)!} target="_blank" rel="noopener noreferrer" className="text-primary underline break-all">
-                          {s.video_url}
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Peso e Exames opcionais */}
-          {includeWeights && report.weights.length > 0 && (
-            <section className="print-break-avoid space-y-2">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
-                Histórico Recente de Peso
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                {report.weights.slice(0, 8).map((w) => (
-                  <div key={w.id} className="rounded-lg border border-border px-3 py-2">
-                    <div className="font-mono font-bold text-ink">{w.weight_kg.toFixed(1)} kg</div>
-                    <div className="text-ink-muted">{formatDate(w.measured_at)}</div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {includeExams && report.exams.length > 0 && (
-            <section className="print-break-avoid space-y-2">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
-                Consultas e Exames Recentes
-              </h3>
-              <ul className="border border-border rounded-xl divide-y divide-border text-xs">
-                {report.exams.slice(0, 12).map((ex) => (
-                  <li key={ex.id} className="px-3.5 py-2 space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-ink">
-                        {EXAM_KIND_LABELS[ex.kind]}: {ex.title}
-                      </span>
-                      <span className="font-mono text-ink-muted">{formatDate(ex.event_date)}</span>
-                    </div>
-                    {ex.vet_notes && <div className="text-ink-muted">{ex.vet_notes}</div>}
-                    {safeExternalUrl(ex.file_url) && (
-                      <div>
-                        <a href={safeExternalUrl(ex.file_url)!} target="_blank" rel="noopener noreferrer" className="text-primary underline break-all">
-                          {ex.file_url}
-                        </a>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </div>
+        <ReportSheet
+          report={report}
+          monthlyChart={monthlyChart}
+          patterns={patterns}
+          includeWeights={includeWeights}
+          includeExams={includeExams}
+        />
       )}
     </div>
   );

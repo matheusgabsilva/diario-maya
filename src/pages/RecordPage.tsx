@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Scale, Pill, Stethoscope, Plus, ExternalLink, Trash2, Check } from "lucide-react";
+import { AddMedicationForm, MedicationAdjustForm } from "../components/MedicationForms.tsx";
 import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
@@ -36,25 +37,9 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
   const [error, setError] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
 
-  // Medicação form & scanner
+  // Medicação form & adjust toggle
   const [showMedForm, setShowMedForm] = useState(false);
-  const [newMed, setNewMed] = useState({
-    name: "",
-    dosage: "",
-    schedule_text: "",
-    notes: "",
-    started_at: toLocalDateInput(),
-    reason: "",
-  });
-  const [savingMed, setSavingMed] = useState(false);
   const [adjustingId, setAdjustingId] = useState<number | null>(null);
-  const [adjustForm, setAdjustForm] = useState({
-    change_type: "ajuste" as "aumento" | "reducao" | "troca" | "suspensao" | "ajuste",
-    new_dosage: "",
-    schedule_text: "",
-    reason: "",
-    changed_at: toLocalDateInput(),
-  });
 
   // Peso form
   const [weightKg, setWeightKg] = useState("");
@@ -98,51 +83,6 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
     setError("");
     setStatusMsg(msg);
     setTimeout(() => setStatusMsg(""), 3500);
-  }
-
-  async function handleAddMedication(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setSavingMed(true);
-    try {
-      await apiFetch("/api/medications", {
-        method: "POST",
-        body: JSON.stringify(newMed),
-      });
-      setNewMed({
-        name: "",
-        dosage: "",
-        schedule_text: "",
-        notes: "",
-        started_at: toLocalDateInput(),
-        reason: "",
-      });
-      setShowMedForm(false);
-      onChanged();
-      await loadAll();
-      flash("Medicação adicionada.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao adicionar medicação.");
-    } finally {
-      setSavingMed(false);
-    }
-  }
-
-  async function handleAdjustMedication(e: React.FormEvent, medId: number) {
-    e.preventDefault();
-    setError("");
-    try {
-      await apiFetch(`/api/medications/${medId}/adjust`, {
-        method: "POST",
-        body: JSON.stringify(adjustForm),
-      });
-      setAdjustingId(null);
-      onChanged();
-      await loadAll();
-      flash("Ajuste de medicação registrado.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao registrar ajuste.");
-    }
   }
 
   async function handleAddWeight(e: React.FormEvent) {
@@ -299,63 +239,17 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
           </div>
 
           {showMedForm && (
-            <form onSubmit={handleAddMedication} className="rounded-xl border border-border bg-surface-muted/40 p-3.5 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={newMed.name}
-                  onChange={(e) => setNewMed({ ...newMed, name: e.target.value })}
-                  placeholder="Nome (ex.: Fenobarbital)"
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink"
-                />
-                <input
-                  type="text"
-                  required
-                  value={newMed.dosage}
-                  onChange={(e) => setNewMed({ ...newMed, dosage: e.target.value })}
-                  placeholder="Dose (ex.: 50 mg)"
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink"
-                />
-                <input
-                  type="text"
-                  value={newMed.schedule_text}
-                  onChange={(e) => setNewMed({ ...newMed, schedule_text: e.target.value })}
-                  placeholder="Horários (ex.: 12/12h)"
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink"
-                />
-                <input
-                  type="date"
-                  required
-                  value={newMed.started_at}
-                  onChange={(e) => setNewMed({ ...newMed, started_at: e.target.value })}
-                  className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink"
-                />
-              </div>
-              <input
-                type="text"
-                value={newMed.notes}
-                onChange={(e) => setNewMed({ ...newMed, notes: e.target.value })}
-                placeholder="Observações (ex.: dar após comer)"
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowMedForm(false)}
-                  className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs font-medium text-ink cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingMed}
-                  className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
-                >
-                  {savingMed ? "Salvando..." : "Salvar Medicação"}
-                </button>
-              </div>
-            </form>
+            <AddMedicationForm
+              compact
+              onError={(msg) => setError(msg)}
+              onCancel={() => setShowMedForm(false)}
+              onCreated={async () => {
+                setShowMedForm(false);
+                onChanged();
+                await loadAll();
+                flash("Medicação adicionada.");
+              }}
+            />
           )}
 
           {loading ? (
@@ -382,16 +276,7 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setAdjustingId(adjustingId === m.id ? null : m.id);
-                        setAdjustForm({
-                          change_type: "ajuste",
-                          new_dosage: m.dosage,
-                          schedule_text: m.schedule_text,
-                          reason: "",
-                          changed_at: toLocalDateInput(),
-                        });
-                      }}
+                      onClick={() => setAdjustingId(adjustingId === m.id ? null : m.id)}
                       className="px-2.5 py-1 rounded-lg border border-border text-[11px] font-semibold text-ink hover:bg-surface-muted shrink-0 cursor-pointer"
                     >
                       Ajustar
@@ -399,64 +284,18 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
                   </div>
 
                   {adjustingId === m.id && (
-                    <form
-                      onSubmit={(e) => void handleAdjustMedication(e, m.id)}
-                      className="pt-2 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-2"
-                    >
-                      <select
-                        value={adjustForm.change_type}
-                        onChange={(e) =>
-                          setAdjustForm({
-                            ...adjustForm,
-                            change_type: e.target.value as typeof adjustForm.change_type,
-                          })
-                        }
-                        className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-ink"
-                      >
-                        <option value="aumento">Aumento de dose</option>
-                        <option value="reducao">Redução de dose</option>
-                        <option value="ajuste">Ajuste de horário/dose</option>
-                        <option value="troca">Troca</option>
-                        <option value="suspensao">Suspensão</option>
-                      </select>
-                      <input
-                        type="text"
-                        value={adjustForm.new_dosage}
-                        onChange={(e) => setAdjustForm({ ...adjustForm, new_dosage: e.target.value })}
-                        placeholder="Nova dose"
-                        disabled={adjustForm.change_type === "suspensao"}
-                        className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-ink disabled:opacity-50"
-                      />
-                      <input
-                        type="date"
-                        required
-                        value={adjustForm.changed_at}
-                        onChange={(e) => setAdjustForm({ ...adjustForm, changed_at: e.target.value })}
-                        className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-ink"
-                      />
-                      <input
-                        type="text"
-                        value={adjustForm.reason}
-                        onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
-                        placeholder="Motivo (opcional)"
-                        className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-ink"
-                      />
-                      <div className="sm:col-span-2 flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setAdjustingId(null)}
-                          className="px-2.5 py-1 rounded-lg border border-border text-xs cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          className="px-3 py-1 rounded-lg bg-primary text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Salvar Ajuste
-                        </button>
-                      </div>
-                    </form>
+                    <MedicationAdjustForm
+                      compact
+                      medication={m}
+                      onError={(msg) => setError(msg)}
+                      onCancel={() => setAdjustingId(null)}
+                      onAdjusted={async () => {
+                        setAdjustingId(null);
+                        onChanged();
+                        await loadAll();
+                        flash("Ajuste de medicação registrado.");
+                      }}
+                    />
                   )}
                 </li>
               ))}

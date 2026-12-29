@@ -56,6 +56,7 @@ export interface Medication {
   name: string;
   dosage: string;
   schedule_text: string;
+  reminder_times?: string[];
   notes: string;
   active: number;
   started_at: string;
@@ -145,4 +146,16 @@ export interface ReportData {
     weights: { limit: number; truncated: boolean };
     exams: { limit: number; truncated: boolean };
   };
+}
+
+export interface VetShareLink {
+  id: number;
+  label: string;
+  period_from: string;
+  period_to: string;
+  include_weights: number;
+  include_exams: number;
+  expires_at: string;
+  created_by_name: string;
+  created_at: string;
 }

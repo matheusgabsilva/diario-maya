@@ -7,6 +7,7 @@ import {
   Settings,
   LogOut,
   ShieldCheck,
+  Plus,
 } from "lucide-react";
 import type { User } from "../types.ts";
 
@@ -17,11 +18,12 @@ interface LayoutProps {
   petName: string;
   activeTab: NavTab;
   onChangeTab: (tab: NavTab) => void;
+  onNewSeizure: () => void;
   onLogout: () => void;
   children: ReactNode;
 }
 
-export function Layout({ user, petName, activeTab, onChangeTab, onLogout, children }: LayoutProps) {
+export function Layout({ user, petName, activeTab, onChangeTab, onNewSeizure, onLogout, children }: LayoutProps) {
   const navItems: Array<{ id: NavTab; label: string; icon: typeof Home; adminOnly?: boolean }> = [
     { id: "home", label: "Início", icon: Home },
     { id: "history", label: "Histórico", icon: History },
@@ -35,7 +37,7 @@ export function Layout({ user, petName, activeTab, onChangeTab, onLogout, childr
   return (
     <div className="min-h-screen bg-canvas text-ink pb-24 md:pb-10">
       <header className="no-print sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-border">
-        <div className="max-w-5xl mx-auto px-4 h-15 flex items-center justify-between gap-4">
+        <div className="max-w-5xl mx-auto px-4 h-15 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/maya-logo.png"
@@ -73,7 +75,16 @@ export function Layout({ user, petName, activeTab, onChangeTab, onLogout, childr
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-muted text-xs font-medium text-ink">
+            <button
+              type="button"
+              onClick={onNewSeizure}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-danger hover:bg-danger/90 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Registrar Crise</span>
+              <span className="sm:hidden">Crise</span>
+            </button>
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-muted text-xs font-medium text-ink">
               {user.role === "admin" && <ShieldCheck className="w-3.5 h-3.5 text-primary" />}
               <span className="max-w-24 truncate">{user.name}</span>
             </span>

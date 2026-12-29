@@ -13,15 +13,6 @@ const geminiPayloadSchema = z.object({
 
 export type ScannedMedication = z.infer<typeof scannedMedicationSchema>;
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
 const EXTRACTION_PROMPT = [
   "Você é um assistente que lê receitas veterinárias em português (foto ou PDF).",
   "Extraia SOMENTE os medicamentos claramente legíveis na receita.",
@@ -34,12 +25,23 @@ const EXTRACTION_PROMPT = [
   "Se nenhum medicamento for encontrado ou a imagem não for uma receita, retorne medications: [].",
 ].join("\n");
 
+function bytesToBase64(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  const chunkSize = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(parts.join(""));
+}
+
+const GEMINI_TIMEOUT_MS = 25_000;
+
 export async function extractMedicationsFromPrescription(
   apiKey: string,
   fileBytes: Uint8Array,
   mimeType: string
 ): Promise<ScannedMedication[]> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
   const body = {
     contents: [
@@ -82,8 +84,12 @@ export async function extractMedicationsFromPrescription(
 
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
   });
 
   if (!res.ok) {

@@ -82,6 +82,10 @@ export async function sha256Hex(input: string): Promise<string> {
   return toHex(new Uint8Array(digest));
 }
 
+export function generateShareToken(byteLength = 24): string {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+}
+
 export function normalizeMemberName(name: string): string {
   return name
     .normalize("NFD")

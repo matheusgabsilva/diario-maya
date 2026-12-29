@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, Save, AlertTriangle } from "lucide-react";
-import { apiFetch } from "../lib/api.ts";
+import { ApiError, apiFetch } from "../lib/api.ts";
+import { enqueueOfflineSeizure } from "../lib/offlineQueue.ts";
 import {
   DURATION_BUCKETS,
   OBSERVED_SIGNS_OPTIONS,
@@ -14,9 +15,11 @@ interface SeizureFormModalProps {
   initial?: Seizure | null;
   onClose: () => void;
   onSaved: (seizure: Seizure) => void;
+  onQueued?: () => void;
 }
 
-export function SeizureFormModal({ initial, onClose, onSaved }: SeizureFormModalProps) {
+export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: SeizureFormModalProps) {
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const [occurredAt, setOccurredAt] = useState(
     initial ? initial.occurred_at.slice(0, 16) : toLocalDateTimeInput()
   );
@@ -48,15 +51,44 @@ export function SeizureFormModal({ initial, onClose, onSaved }: SeizureFormModal
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+
+    const container = modalRef.current;
+    const focusables = container?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    focusables?.[0]?.focus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && container) {
+        const items = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
+      previouslyFocused?.focus();
     };
   }, [onClose]);
 
@@ -100,6 +132,11 @@ export function SeizureFormModal({ initial, onClose, onSaved }: SeizureFormModal
           });
       onSaved(res.seizure);
     } catch (err) {
+      if (!initial && !(err instanceof ApiError)) {
+        enqueueOfflineSeizure(payload);
+        onQueued?.();
+        return;
+      }
       setError(err instanceof Error ? err.message : "Erro ao salvar registro.");
     } finally {
       setSaving(false);
@@ -113,7 +150,10 @@ export function SeizureFormModal({ initial, onClose, onSaved }: SeizureFormModal
       aria-modal="true"
       aria-labelledby="seizure-modal-title"
     >
-      <div className="w-full sm:max-w-2xl max-h-[92vh] bg-surface border border-border rounded-t-2xl sm:rounded-2xl flex flex-col overflow-hidden shadow-xl">
+      <div
+        ref={modalRef}
+        className="w-full sm:max-w-2xl max-h-[92vh] bg-surface border border-border rounded-t-2xl sm:rounded-2xl flex flex-col overflow-hidden shadow-xl"
+      >
         <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-surface">
           <div>
             <h2 id="seizure-modal-title" className="text-lg font-bold text-ink">

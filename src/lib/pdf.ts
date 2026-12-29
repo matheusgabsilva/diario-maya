@@ -7,13 +7,8 @@ import {
   formatDateTime,
   toLocalDateInput,
 } from "./format.ts";
+import { computeSeizurePatterns, type MonthlyChartBucket } from "./patterns.ts";
 import type { ReportData } from "../types.ts";
-
-interface MonthlyBucket {
-  label: string;
-  count: number;
-  prolonged: number;
-}
 
 const INK = [36, 26, 20] as const;       // #241A14
 const MUTED = [103, 85, 72] as const;    // #675548
@@ -23,9 +18,20 @@ const DANGER = [180, 35, 24] as const;   // #B42318
 const WARNING = [180, 83, 9] as const;   // #B45309
 const SOFT = [249, 237, 228] as const;   // #F9EDE4
 
+function pdfSafeText(text: string): string {
+  return text
+    .replace(/→/g, "->")
+    .replace(/←/g, "<-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/…/g, "...")
+    // Mantém caracteres imprimíveis ASCII e Latin-1 (acentos pt-BR) + travessão/meia-risca suportados pelo WinAnsi
+    .replace(/[^\x20-\x7E\xA0-\xFF\u2013\u2014\u2022]/g, "");
+}
+
 export function downloadReportPdf(
   report: ReportData,
-  monthlyChart: MonthlyBucket[],
+  monthlyChart: MonthlyChartBucket[],
   options: { includeWeights: boolean; includeExams: boolean }
 ): void {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -42,12 +48,26 @@ export function downloadReportPdf(
     }
   }
 
+  function writeText(
+    text: string | string[],
+    tx: number,
+    ty: number,
+    options?: { align?: "left" | "center" | "right" }
+  ) {
+    const safe = Array.isArray(text) ? text.map(pdfSafeText) : pdfSafeText(text);
+    doc.text(safe, tx, ty, options);
+  }
+
+  function splitSafe(text: string, maxW: number): string[] {
+    return doc.splitTextToSize(pdfSafeText(text), maxW) as string[];
+  }
+
   function sectionTitle(text: string) {
     ensureSpace(12);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...MUTED);
-    doc.text(text.toUpperCase(), margin, y);
+    writeText(text.toUpperCase(), margin, y);
     y += 4;
   }
 
@@ -55,7 +75,7 @@ export function downloadReportPdf(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
   doc.setTextColor(...INK);
-  doc.text(`Prontuário de Acompanhamento — ${report.profile.name}`, margin, y + 4);
+  writeText(`Prontuário de Acompanhamento — ${report.profile.name}`, margin, y + 4);
 
   const headerWeight = report.latestWeight ?? report.weights[0];
   const metaParts = [
@@ -67,16 +87,16 @@ export function downloadReportPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
     doc.setTextColor(...MUTED);
-    doc.text(metaParts.join(" · "), margin, y + 10);
+    writeText(metaParts.join(" · "), margin, y + 10);
   }
 
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   const periodLine = `Período: ${report.period.from ? formatDate(report.period.from) : "Início"} até ${report.period.to ? formatDate(report.period.to) : "Hoje"}`;
-  doc.text(periodLine, pageWidth - margin, y + 2, { align: "right" });
-  doc.text(`Gerado em: ${formatDateTime(report.generatedAt)}`, pageWidth - margin, y + 6, { align: "right" });
+  writeText(periodLine, pageWidth - margin, y + 2, { align: "right" });
+  writeText(`Gerado em: ${formatDateTime(report.generatedAt)}`, pageWidth - margin, y + 6, { align: "right" });
   if (report.profile.vet_name) {
-    doc.text(`Veterinário: ${report.profile.vet_name}`, pageWidth - margin, y + 10, { align: "right" });
+    writeText(`Veterinário: ${report.profile.vet_name}`, pageWidth - margin, y + 10, { align: "right" });
   }
 
   y += 14;
@@ -84,8 +104,8 @@ export function downloadReportPdf(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...DANGER);
-    const allergyLines = doc.splitTextToSize(`Alergias / restrições: ${report.profile.allergies}`, contentWidth);
-    doc.text(allergyLines, margin, y);
+    const allergyLines = splitSafe(`Alergias / restrições: ${report.profile.allergies}`, contentWidth);
+    writeText(allergyLines, margin, y);
     y += allergyLines.length * 4 + 1;
   }
 
@@ -121,18 +141,18 @@ export function downloadReportPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
-    doc.text(kpi.label, x + 3, y + 5.5);
+    writeText(kpi.label, x + 3, y + 5.5);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(13);
     doc.setTextColor(...INK);
-    doc.text(kpi.value, x + 3, y + 12.2);
+    writeText(kpi.value, x + 3, y + 12.2);
   });
   y += kpiH + 7;
 
-  // Gráfico mensal
+  // Gráfico mensal cruzado com ajustes de medicação
   if (monthlyChart.length > 0) {
-    sectionTitle("Frequência Mensal no Período");
-    const boxH = 38;
+    sectionTitle("Frequência Mensal x Ajustes de Dose");
+    const boxH = 42;
     ensureSpace(boxH + 4);
     doc.setDrawColor(...BORDER);
     doc.roundedRect(margin, y, contentWidth, boxH, 2.5, 2.5, "S");
@@ -140,7 +160,7 @@ export function downloadReportPdf(
     const maxCount = Math.max(...monthlyChart.map((b) => b.count), 1);
     const barSlot = contentWidth / monthlyChart.length;
     const barW = Math.min(16, barSlot * 0.55);
-    const maxBarH = 21;
+    const maxBarH = 20;
     const baseLineY = y + boxH - 8;
 
     monthlyChart.forEach((b, idx) => {
@@ -154,15 +174,59 @@ export function downloadReportPdf(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...INK);
-      doc.text(String(b.count), bx + barW / 2, by - 1.8, { align: "center" });
+      writeText(String(b.count), bx + barW / 2, by - 1.8, { align: "center" });
+
+      if (b.changes.length > 0) {
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(6.8);
+        doc.setTextColor(...WARNING);
+        writeText(`${b.changes.length} aj.`, bx + barW / 2, by - 5.2, { align: "center" });
+      }
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...MUTED);
-      doc.text(b.label, bx + barW / 2, baseLineY + 4.5, { align: "center" });
+      writeText(b.label, bx + barW / 2, baseLineY + 4.5, { align: "center" });
     });
 
     y += boxH + 7;
+  }
+
+  // Padrões observados (Gatilhos e Horários)
+  if (report.seizures.length > 0) {
+    const patterns = computeSeizurePatterns(report.seizures);
+    sectionTitle("Padrões Observados no Período");
+    ensureSpace(18);
+    const halfW = (contentWidth - 3) / 2;
+    const patH = 17;
+    doc.setDrawColor(...BORDER);
+    doc.roundedRect(margin, y, halfW, patH, 2, 2, "S");
+    doc.roundedRect(margin + halfW + 3, y, halfW, patH, 2, 2, "S");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    writeText("Principais gatilhos:", margin + 3, y + 4.8);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...INK);
+    const trigText =
+      patterns.topTriggers.length > 0
+        ? patterns.topTriggers.map((t) => `${t.name} (${t.count}x)`).join(" · ")
+        : "Nenhum gatilho marcado";
+    writeText(splitSafe(trigText, halfW - 6).slice(0, 2), margin + 3, y + 9.2);
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    writeText("Período do dia:", margin + halfW + 6, y + 4.8);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...INK);
+    const periodText = patterns.timeOfDay.map((p) => `${p.label}: ${p.count} (${p.pct}%)`).join(" · ");
+    writeText(splitSafe(periodText, halfW - 6).slice(0, 2), margin + halfW + 6, y + 9.2);
+
+    y += patH + 6;
   }
 
   // Medicações contínuas
@@ -171,7 +235,7 @@ export function downloadReportPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
-    doc.text("Nenhuma medicação contínua registrada.", margin, y + 3);
+    writeText("Nenhuma medicação contínua registrada.", margin, y + 3);
     y += 8;
   } else {
     report.activeMedications.forEach((m) => {
@@ -182,16 +246,16 @@ export function downloadReportPdf(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(9);
       doc.setTextColor(...INK);
-      doc.text(m.name, margin + 3, y + 5);
+      writeText(m.name, margin + 3, y + 5);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...PRIMARY);
-      doc.text(m.dosage, pageWidth - margin - 3, y + 5, { align: "right" });
+      writeText(m.dosage, pageWidth - margin - 3, y + 5, { align: "right" });
       if (m.schedule_text) {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(7.8);
         doc.setTextColor(...MUTED);
-        doc.text(m.schedule_text, margin + 3, y + 9.2);
+        writeText(m.schedule_text, margin + 3, y + 9.2);
       }
       y += rowH + 2;
     });
@@ -208,13 +272,13 @@ export function downloadReportPdf(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...INK);
-      doc.text(`${ch.medication_name} (${CHANGE_TYPE_LABELS[ch.change_type]})`, margin + 3, y + 4.5);
+      writeText(`${ch.medication_name} (${CHANGE_TYPE_LABELS[ch.change_type]})`, margin + 3, y + 4.5);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.8);
       doc.setTextColor(...MUTED);
-      doc.text(formatDate(ch.changed_at), pageWidth - margin - 3, y + 4.5, { align: "right" });
-      const detail = `${ch.previous_dosage ? `${ch.previous_dosage} → ` : ""}${ch.new_dosage}${ch.reason ? ` · ${ch.reason}` : ""}`;
-      doc.text(doc.splitTextToSize(detail, contentWidth - 6)[0] ?? detail, margin + 3, y + 8.5);
+      writeText(formatDate(ch.changed_at), pageWidth - margin - 3, y + 4.5, { align: "right" });
+      const detail = `${ch.previous_dosage ? `${ch.previous_dosage} -> ` : ""}${ch.new_dosage}${ch.reason ? ` · ${ch.reason}` : ""}`;
+      writeText(splitSafe(detail, contentWidth - 6)[0] ?? detail, margin + 3, y + 8.5);
       y += 12.2;
     });
     y += 4;
@@ -226,7 +290,7 @@ export function downloadReportPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
-    doc.text("Nenhuma crise registrada no período.", margin, y + 3);
+    writeText("Nenhuma crise registrada no período.", margin, y + 3);
     y += 8;
   } else {
     report.seizures.forEach((s) => {
@@ -253,7 +317,7 @@ export function downloadReportPdf(
       }
 
       const wrapped = lines.map((l) => ({
-        rows: doc.splitTextToSize(l.text, contentWidth - 6) as string[],
+        rows: splitSafe(l.text, contentWidth - 6),
         color: l.color,
         bold: l.bold,
       }));
@@ -264,7 +328,7 @@ export function downloadReportPdf(
       doc.setDrawColor(...BORDER);
       doc.roundedRect(margin, y, contentWidth, cardH, 2.5, 2.5, "S");
 
-      const durText = s.duration_minutes ? `${s.duration_minutes} min` : s.duration_bucket;
+      const durText = s.duration_minutes !== null && s.duration_minutes !== undefined ? `${s.duration_minutes} min` : s.duration_bucket;
       const flags = [
         s.alerts.prolonged ? "[> 5 min]" : "",
         s.alerts.cluster24h ? "[Cluster 24h]" : "",
@@ -278,7 +342,7 @@ export function downloadReportPdf(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.8);
       doc.setTextColor(...INK);
-      doc.text(
+      writeText(
         `${formatDateTime(s.occurred_at)}  ·  ${durText}  ·  ${SEIZURE_TYPE_LABELS[s.seizure_type]}${flags ? `  ${flags}` : ""}`,
         margin + 4.5,
         y + 6.4
@@ -286,14 +350,14 @@ export function downloadReportPdf(
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...MUTED);
-      doc.text(`Por: ${s.recorded_by_name}`, pageWidth - margin - 4.5, y + 6.4, { align: "right" });
+      writeText(`Por: ${s.recorded_by_name}`, pageWidth - margin - 4.5, y + 6.4, { align: "right" });
 
       let ly = y + 11.8;
       wrapped.forEach((w) => {
         doc.setFont("helvetica", w.bold ? "bold" : "normal");
         doc.setFontSize(8.2);
         doc.setTextColor(...w.color);
-        doc.text(w.rows, margin + 3.5, ly);
+        writeText(w.rows, margin + 3.5, ly);
         ly += w.rows.length * 4;
       });
 
@@ -321,11 +385,11 @@ export function downloadReportPdf(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(9);
       doc.setTextColor(...INK);
-      doc.text(`${w.weight_kg.toFixed(1)} kg`, x + 2.5, wy + 4.6);
+      writeText(`${w.weight_kg.toFixed(1)} kg`, x + 2.5, wy + 4.6);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.2);
       doc.setTextColor(...MUTED);
-      doc.text(formatDate(w.measured_at), x + 2.5, wy + 8.4);
+      writeText(formatDate(w.measured_at), x + 2.5, wy + 8.4);
     });
     y += rows * 12.5 + 5;
   }
@@ -335,7 +399,7 @@ export function downloadReportPdf(
     y += 2;
     sectionTitle("Consultas e Exames Recentes");
     report.exams.slice(0, 12).forEach((ex) => {
-      const noteRows = ex.vet_notes ? (doc.splitTextToSize(ex.vet_notes, contentWidth - 6) as string[]) : [];
+      const noteRows = ex.vet_notes ? splitSafe(ex.vet_notes, contentWidth - 6) : [];
       const h = 8.5 + noteRows.length * 3.8;
       ensureSpace(h + 2);
       doc.setDrawColor(...BORDER);
@@ -343,14 +407,14 @@ export function downloadReportPdf(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.3);
       doc.setTextColor(...INK);
-      doc.text(`${EXAM_KIND_LABELS[ex.kind]}: ${ex.title}`, margin + 3, y + 4.8);
+      writeText(`${EXAM_KIND_LABELS[ex.kind]}: ${ex.title}`, margin + 3, y + 4.8);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...MUTED);
-      doc.text(formatDate(ex.event_date), pageWidth - margin - 3, y + 4.8, { align: "right" });
+      writeText(formatDate(ex.event_date), pageWidth - margin - 3, y + 4.8, { align: "right" });
       if (noteRows.length > 0) {
         doc.setFontSize(7.8);
-        doc.text(noteRows, margin + 3, y + 8.8);
+        writeText(noteRows, margin + 3, y + 8.8);
       }
       y += h + 2;
     });

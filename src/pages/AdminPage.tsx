@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Save, Plus, Download, UserPlus, KeyRound, ShieldCheck, Check } from "lucide-react";
+import { AddMedicationForm, MedicationAdjustForm } from "../components/MedicationForms.tsx";
 import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
 import { apiFetch } from "../lib/api.ts";
 import { exportSeizuresToCsv, formatDate, toLocalDateInput } from "../lib/format.ts";
@@ -16,6 +17,11 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
   const [section, setSection] = useState<AdminSection>("profile");
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingUser, setSavingUser] = useState(false);
+  const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
+  const [exportingJson, setExportingJson] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   // Profile state
   const [formProfile, setFormProfile] = useState({
@@ -33,22 +39,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
 
   // Medications state
   const [meds, setMeds] = useState<Medication[]>([]);
-  const [newMed, setNewMed] = useState({
-    name: "",
-    dosage: "",
-    schedule_text: "",
-    notes: "",
-    started_at: toLocalDateInput(),
-    reason: "",
-  });
   const [adjustingId, setAdjustingId] = useState<number | null>(null);
-  const [adjustForm, setAdjustForm] = useState({
-    change_type: "ajuste" as "aumento" | "reducao" | "troca" | "suspensao" | "ajuste",
-    new_dosage: "",
-    schedule_text: "",
-    reason: "",
-    changed_at: toLocalDateInput(),
-  });
 
   // Users state
   const [users, setUsers] = useState<User[]>([]);
@@ -98,7 +89,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
+    if (savingProfile) return;
     setError("");
+    setSavingProfile(true);
     try {
       await apiFetch("/api/admin/profile", {
         method: "PUT",
@@ -108,53 +101,16 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       flash("Ficha cadastral atualizada.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao salvar ficha.");
-    }
-  }
-
-  async function addMedication(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    try {
-      await apiFetch("/api/medications", {
-        method: "POST",
-        body: JSON.stringify(newMed),
-      });
-      setNewMed({
-        name: "",
-        dosage: "",
-        schedule_text: "",
-        notes: "",
-        started_at: toLocalDateInput(),
-        reason: "",
-      });
-      onUpdated();
-      await loadAdminData();
-      flash("Medicação adicionada.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao adicionar medicação.");
-    }
-  }
-
-  async function submitAdjustment(e: React.FormEvent, medId: number) {
-    e.preventDefault();
-    setError("");
-    try {
-      await apiFetch(`/api/medications/${medId}/adjust`, {
-        method: "POST",
-        body: JSON.stringify(adjustForm),
-      });
-      setAdjustingId(null);
-      onUpdated();
-      await loadAdminData();
-      flash("Ajuste de medicação registrado.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao registrar ajuste.");
+    } finally {
+      setSavingProfile(false);
     }
   }
 
   async function addUser(e: React.FormEvent) {
     e.preventDefault();
+    if (savingUser) return;
     setError("");
+    setSavingUser(true);
     try {
       await apiFetch("/api/admin/users", {
         method: "POST",
@@ -165,11 +121,15 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       flash("Familiar adicionado.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao adicionar familiar.");
+    } finally {
+      setSavingUser(false);
     }
   }
 
   async function updateUser(id: number, patch: Record<string, unknown>, msg: string) {
+    if (updatingUserId !== null) return;
     setError("");
+    setUpdatingUserId(id);
     try {
       await apiFetch(`/api/admin/users/${id}`, {
         method: "PUT",
@@ -181,11 +141,15 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       flash(msg);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao atualizar usuário.");
+    } finally {
+      setUpdatingUserId(null);
     }
   }
 
   async function downloadJsonBackup() {
+    if (exportingJson) return;
     setError("");
+    setExportingJson(true);
     try {
       const data = await apiFetch<Record<string, unknown>>("/api/admin/export");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -197,11 +161,15 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       URL.revokeObjectURL(url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao gerar backup JSON.");
+    } finally {
+      setExportingJson(false);
     }
   }
 
   async function downloadCsvSeizures() {
+    if (exportingCsv) return;
     setError("");
+    setExportingCsv(true);
     try {
       const all: Seizure[] = [];
       let offset = 0;
@@ -225,6 +193,8 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       URL.revokeObjectURL(url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao exportar CSV.");
+    } finally {
+      setExportingCsv(false);
     }
   }
 
@@ -279,8 +249,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Nome</label>
+              <label htmlFor="adm-name" className="block text-xs font-medium text-ink-muted mb-1">Nome</label>
               <input
+                id="adm-name"
                 type="text"
                 required
                 value={formProfile.name}
@@ -289,8 +260,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Raça / Porte</label>
+              <label htmlFor="adm-breed" className="block text-xs font-medium text-ink-muted mb-1">Raça / Porte</label>
               <input
+                id="adm-breed"
                 type="text"
                 value={formProfile.breed}
                 onChange={(e) => setFormProfile({ ...formProfile, breed: e.target.value })}
@@ -298,8 +270,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Data de nascimento</label>
+              <label htmlFor="adm-birth" className="block text-xs font-medium text-ink-muted mb-1">Data de nascimento</label>
               <input
+                id="adm-birth"
                 type="date"
                 value={formProfile.birth_date}
                 onChange={(e) => setFormProfile({ ...formProfile, birth_date: e.target.value })}
@@ -309,8 +282,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-ink-muted mb-1">Alergias / restrições</label>
+            <label htmlFor="adm-allergies" className="block text-xs font-medium text-ink-muted mb-1">Alergias / restrições</label>
             <input
+              id="adm-allergies"
               type="text"
               value={formProfile.allergies}
               onChange={(e) => setFormProfile({ ...formProfile, allergies: e.target.value })}
@@ -321,8 +295,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Veterinário(a) responsável</label>
+              <label htmlFor="adm-vet-name" className="block text-xs font-medium text-ink-muted mb-1">Veterinário(a) responsável</label>
               <input
+                id="adm-vet-name"
                 type="text"
                 value={formProfile.vet_name}
                 onChange={(e) => setFormProfile({ ...formProfile, vet_name: e.target.value })}
@@ -331,8 +306,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Telefone / WhatsApp Vet</label>
+              <label htmlFor="adm-vet-phone" className="block text-xs font-medium text-ink-muted mb-1">Telefone / WhatsApp Vet</label>
               <input
+                id="adm-vet-phone"
                 type="text"
                 value={formProfile.vet_phone}
                 onChange={(e) => setFormProfile({ ...formProfile, vet_phone: e.target.value })}
@@ -341,8 +317,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Clínica 24h</label>
+              <label htmlFor="adm-clinic-name" className="block text-xs font-medium text-ink-muted mb-1">Clínica 24h</label>
               <input
+                id="adm-clinic-name"
                 type="text"
                 value={formProfile.clinic_24h_name}
                 onChange={(e) => setFormProfile({ ...formProfile, clinic_24h_name: e.target.value })}
@@ -351,8 +328,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted mb-1">Telefone Clínica 24h</label>
+              <label htmlFor="adm-clinic-phone" className="block text-xs font-medium text-ink-muted mb-1">Telefone Clínica 24h</label>
               <input
+                id="adm-clinic-phone"
                 type="text"
                 value={formProfile.clinic_24h_phone}
                 onChange={(e) => setFormProfile({ ...formProfile, clinic_24h_phone: e.target.value })}
@@ -363,10 +341,11 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-ink-muted mb-1">
+            <label htmlFor="adm-rescue" className="block text-xs font-medium text-ink-muted mb-1">
               Protocolo de resgate em crise (visível para toda a família na tela inicial)
             </label>
             <textarea
+              id="adm-rescue"
               rows={3}
               value={formProfile.rescue_protocol}
               onChange={(e) => setFormProfile({ ...formProfile, rescue_protocol: e.target.value })}
@@ -378,10 +357,11 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
           <div className="flex justify-end">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-xl bg-primary hover:bg-primary-hover text-white text-sm font-semibold px-5 py-2.5 cursor-pointer"
+              disabled={savingProfile}
+              className="inline-flex items-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-sm font-semibold px-5 py-2.5 cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              Salvar Ficha
+              {savingProfile ? "Salvando..." : "Salvar Ficha"}
             </button>
           </div>
         </form>
@@ -389,7 +369,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
 
       {section === "meds" && (
         <div className="space-y-4">
-          <form onSubmit={addMedication} className="bg-surface border border-border rounded-2xl p-5 space-y-3">
+          <div className="bg-surface border border-border rounded-2xl p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-ink">Adicionar Medicação Contínua</h2>
               <PrescriptionScanner
@@ -401,57 +381,16 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
                 }}
               />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="text"
-                required
-                value={newMed.name}
-                onChange={(e) => setNewMed({ ...newMed, name: e.target.value })}
-                placeholder="Nome (ex.: Fenobarbital)"
-                className="rounded-xl border border-border px-3 py-2 text-sm text-ink"
-              />
-              <input
-                type="text"
-                required
-                value={newMed.dosage}
-                onChange={(e) => setNewMed({ ...newMed, dosage: e.target.value })}
-                placeholder="Dose (ex.: 50 mg)"
-                className="rounded-xl border border-border px-3 py-2 text-sm text-ink"
-              />
-              <input
-                type="date"
-                required
-                value={newMed.started_at}
-                onChange={(e) => setNewMed({ ...newMed, started_at: e.target.value })}
-                className="rounded-xl border border-border px-3 py-2 text-sm text-ink"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                value={newMed.schedule_text}
-                onChange={(e) => setNewMed({ ...newMed, schedule_text: e.target.value })}
-                placeholder="Horários (ex.: 12/12h — 08:00 e 20:00)"
-                className="rounded-xl border border-border px-3 py-2 text-sm text-ink"
-              />
-              <input
-                type="text"
-                value={newMed.notes}
-                onChange={(e) => setNewMed({ ...newMed, notes: e.target.value })}
-                placeholder="Observações (ex.: dar após comer)"
-                className="rounded-xl border border-border px-3 py-2 text-sm text-ink"
-              />
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-sm font-semibold px-4 py-2 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Cadastrar Medicação
-              </button>
-            </div>
-          </form>
+            <AddMedicationForm
+              submitLabel="Cadastrar Medicação"
+              onError={(msg) => setError(msg)}
+              onCreated={async () => {
+                onUpdated();
+                await loadAdminData();
+                flash("Medicação adicionada.");
+              }}
+            />
+          </div>
 
           <div className="bg-surface border border-border rounded-2xl p-5 space-y-3">
             <h2 className="text-base font-bold text-ink">Medicações Cadastradas & Ajustes de Dose</h2>
@@ -477,16 +416,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          setAdjustingId(adjustingId === m.id ? null : m.id);
-                          setAdjustForm({
-                            change_type: "ajuste",
-                            new_dosage: m.dosage,
-                            schedule_text: m.schedule_text,
-                            reason: "",
-                            changed_at: toLocalDateInput(),
-                          });
-                        }}
+                        onClick={() => setAdjustingId(adjustingId === m.id ? null : m.id)}
                         className="px-3 py-1.5 rounded-lg border border-border text-xs font-semibold text-ink hover:bg-surface-muted cursor-pointer"
                       >
                         Registrar Ajuste / Suspensão
@@ -494,55 +424,16 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
                     </div>
 
                     {adjustingId === m.id && (
-                      <form
-                        onSubmit={(e) => submitAdjustment(e, m.id)}
-                        className="pt-2.5 border-t border-border grid grid-cols-1 sm:grid-cols-4 gap-2.5"
-                      >
-                        <select
-                          value={adjustForm.change_type}
-                          onChange={(e) =>
-                            setAdjustForm({
-                              ...adjustForm,
-                              change_type: e.target.value as typeof adjustForm.change_type,
-                            })
-                          }
-                          className="rounded-xl border border-border px-3 py-2 text-xs text-ink"
-                        >
-                          <option value="aumento">Aumento de dose</option>
-                          <option value="reducao">Redução de dose</option>
-                          <option value="ajuste">Ajuste de horário/dose</option>
-                          <option value="troca">Troca</option>
-                          <option value="suspensao">Suspensão</option>
-                        </select>
-                        <input
-                          type="text"
-                          value={adjustForm.new_dosage}
-                          onChange={(e) => setAdjustForm({ ...adjustForm, new_dosage: e.target.value })}
-                          placeholder="Nova dose"
-                          disabled={adjustForm.change_type === "suspensao"}
-                          className="rounded-xl border border-border px-3 py-2 text-xs text-ink disabled:opacity-50"
-                        />
-                        <input
-                          type="date"
-                          required
-                          value={adjustForm.changed_at}
-                          onChange={(e) => setAdjustForm({ ...adjustForm, changed_at: e.target.value })}
-                          className="rounded-xl border border-border px-3 py-2 text-xs text-ink"
-                        />
-                        <input
-                          type="text"
-                          value={adjustForm.reason}
-                          onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
-                          placeholder="Motivo (opcional)"
-                          className="sm:col-span-3 rounded-xl border border-border px-3 py-2 text-xs text-ink"
-                        />
-                        <button
-                          type="submit"
-                          className="rounded-xl bg-primary text-white text-xs font-semibold px-3 py-2 cursor-pointer"
-                        >
-                          Salvar Ajuste
-                        </button>
-                      </form>
+                      <MedicationAdjustForm
+                        medication={m}
+                        onError={(msg) => setError(msg)}
+                        onAdjusted={async () => {
+                          setAdjustingId(null);
+                          onUpdated();
+                          await loadAdminData();
+                          flash("Ajuste de medicação registrado.");
+                        }}
+                      />
                     )}
                   </div>
                 ))}
@@ -591,10 +482,11 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-sm font-semibold px-4 py-2 cursor-pointer"
+                disabled={savingUser}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-sm font-semibold px-4 py-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                Criar Acesso
+                {savingUser ? "Criando..." : "Criar Acesso"}
               </button>
             </div>
           </form>
@@ -628,8 +520,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
                         />
                         <button
                           type="button"
+                          disabled={updatingUserId === u.id}
                           onClick={() => updateUser(u.id, { pin: resetPinVal }, "PIN redefinido.")}
-                          className="px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-semibold cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-primary disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                         >
                           OK
                         </button>
@@ -647,8 +540,9 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
                     ) : (
                       <button
                         type="button"
+                        disabled={updatingUserId === u.id}
                         onClick={() => setResetPinId(u.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-surface-muted cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-surface-muted disabled:opacity-60 cursor-pointer"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
                         Trocar PIN
@@ -657,6 +551,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
 
                     <button
                       type="button"
+                      disabled={updatingUserId === u.id}
                       onClick={() =>
                         updateUser(
                           u.id,
@@ -664,13 +559,14 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
                           "Perfil atualizado."
                         )
                       }
-                      className="px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-surface-muted cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-surface-muted disabled:opacity-60 cursor-pointer"
                     >
                       {u.role === "admin" ? "Tornar Familiar" : "Tornar Admin"}
                     </button>
 
                     <button
                       type="button"
+                      disabled={updatingUserId === u.id}
                       onClick={() =>
                         updateUser(
                           u.id,
@@ -678,7 +574,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
                           u.active === 1 ? "Acesso desativado." : "Acesso reativado."
                         )
                       }
-                      className="px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-surface-muted cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-surface-muted disabled:opacity-60 cursor-pointer"
                     >
                       {u.active === 1 ? "Desativar" : "Reativar"}
                     </button>
@@ -699,19 +595,21 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
           <div className="flex flex-wrap gap-3">
             <button
               type="button"
+              disabled={exportingJson}
               onClick={() => void downloadJsonBackup()}
-              className="inline-flex items-center gap-2 rounded-xl bg-primary hover:bg-primary-hover text-white text-sm font-semibold px-4 py-2.5 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-sm font-semibold px-4 py-2.5 cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              Baixar Backup Completo (JSON)
+              {exportingJson ? "Gerando JSON..." : "Baixar Backup Completo (JSON)"}
             </button>
             <button
               type="button"
+              disabled={exportingCsv}
               onClick={() => void downloadCsvSeizures()}
-              className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface hover:bg-surface-muted text-ink text-sm font-semibold px-4 py-2.5 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface hover:bg-surface-muted disabled:opacity-60 text-ink text-sm font-semibold px-4 py-2.5 cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              Exportar Crises (CSV)
+              {exportingCsv ? "Exportando CSV..." : "Exportar Crises (CSV)"}
             </button>
           </div>
         </div>

@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "./lib/auth.ts";
+import { sha256Hex } from "./lib/crypto.ts";
+import { buildReportData } from "./lib/reportBuilder.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { clinicalRoutes } from "./routes/clinical.ts";
 import { adminRoutes } from "./routes/admin.ts";
@@ -53,6 +55,49 @@ app.onError((err, c) => {
 app.get("/api/health", async (c) => {
   const row = await c.env.DB.prepare("SELECT 1 as ok").first<{ ok: number }>();
   return c.json({ ok: row?.ok === 1 });
+});
+
+// Rota pública somente leitura para veterinário com token temporário
+app.get("/api/shared/:token", async (c) => {
+  const token = c.req.param("token")?.trim();
+  if (!token || token.length < 16 || token.length > 128) {
+    return c.json({ error: "Link inválido ou expirado." }, 404);
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const link = await c.env.DB.prepare(
+    `SELECT label, period_from, period_to, include_weights, include_exams, expires_at
+     FROM vet_share_links
+     WHERE token_hash = ? AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+  )
+    .bind(tokenHash)
+    .first<{
+      label: string;
+      period_from: string;
+      period_to: string;
+      include_weights: number;
+      include_exams: number;
+      expires_at: string;
+    }>();
+
+  if (!link) {
+    return c.json({ error: "Este link de compartilhamento é inválido ou já expirou." }, 404);
+  }
+
+  const report = await buildReportData(c.env.DB, link.period_from, link.period_to);
+  return c.json({
+    share: {
+      label: link.label,
+      expiresAt: link.expires_at,
+      includeWeights: link.include_weights === 1,
+      includeExams: link.include_exams === 1,
+    },
+    report: {
+      ...report,
+      weights: link.include_weights === 1 ? report.weights : [],
+      exams: link.include_exams === 1 ? report.exams : [],
+    },
+  });
 });
 
 app.route("/api/auth", authRoutes);

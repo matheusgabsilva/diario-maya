@@ -62,10 +62,16 @@ export const weightInputSchema = z.object({
   notes: z.string().trim().max(400).optional().default(""),
 });
 
+export const reminderTimeSchema = z
+  .string()
+  .trim()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Horário inválido. Use o formato HH:MM (ex.: 08:00).");
+
 export const medicationInputSchema = z.object({
   name: z.string().trim().min(2, "Nome da medicação é obrigatório.").max(100),
   dosage: z.string().trim().min(1, "Informe a dosagem.").max(100),
   schedule_text: z.string().trim().max(200).optional().default(""),
+  reminder_times: z.array(reminderTimeSchema).max(8).optional().default([]),
   notes: z.string().trim().max(600).optional().default(""),
   started_at: z.string().trim().min(8),
   reason: z.string().trim().max(400).optional().default(""),
@@ -80,9 +86,23 @@ export const medicationAdjustSchema = z.object({
   change_type: z.enum(["aumento", "reducao", "troca", "suspensao", "ajuste"]),
   new_dosage: z.string().trim().max(100).default(""),
   schedule_text: z.string().trim().max(200).optional(),
+  reminder_times: z.array(reminderTimeSchema).max(8).optional(),
   notes: z.string().trim().max(600).optional(),
   reason: z.string().trim().max(400).optional().default(""),
   changed_at: z.string().trim().min(8),
+});
+
+export const medicationRemindersSchema = z.object({
+  reminder_times: z.array(reminderTimeSchema).max(8),
+});
+
+export const vetShareCreateSchema = z.object({
+  label: z.string().trim().max(80).optional().default(""),
+  from: z.string().trim().max(20).optional().default(""),
+  to: z.string().trim().max(20).optional().default(""),
+  includeWeights: z.boolean().optional().default(true),
+  includeExams: z.boolean().optional().default(true),
+  expiresInDays: z.number().int().min(1).max(30).optional().default(7),
 });
 
 export const examInputSchema = z.object({

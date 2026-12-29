@@ -1,93 +1,26 @@
 import { Hono } from "hono";
-import type { AppEnv } from "../lib/auth.ts";
-import { requireAuth } from "../lib/auth.ts";
+import { requireAuth, type AppEnv } from "../lib/auth.ts";
+import { generateShareToken, sha256Hex } from "../lib/crypto.ts";
 import { extractMedicationsFromPrescription } from "../lib/gemini.ts";
+import { buildReportData, mapMedicationRow, type MedicationRow } from "../lib/reportBuilder.ts";
 import {
   examInputSchema,
   medicationAdjustSchema,
   medicationBatchSchema,
   medicationInputSchema,
+  medicationRemindersSchema,
   seizureInputSchema,
+  vetShareCreateSchema,
   weightInputSchema,
 } from "../lib/validation.ts";
 
-interface SeizureRow {
-  id: number;
-  occurred_at: string;
-  duration_bucket: "< 1 min" | "1-2 min" | "2-5 min" | "> 5 min";
-  duration_minutes: number | null;
-  seizure_type: "generalizada" | "focal" | "atipica";
-  signs_json: string;
-  triggers_json: string;
-  pre_ictal: string;
-  post_ictal: string;
-  recovery_minutes: number | null;
-  rescue_given: number;
-  rescue_details: string;
-  video_url: string;
-  notes: string;
-  recorded_by_id: number | null;
-  recorded_by_name: string;
-  created_at: string;
-  updated_at: string;
-}
-
-function parseJsonArray(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function enrichSeizures(rows: SeizureRow[]) {
-  // Rows expected ordered by occurred_at DESC; compute 24h cluster flags
-  const timestamps = rows.map((r) => new Date(r.occurred_at).getTime());
-  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-
-  return rows.map((row, idx) => {
-    const ts = timestamps[idx];
-    const hasCluster =
-      Number.isFinite(ts) &&
-      timestamps.some((otherTs, otherIdx) => otherIdx !== idx && Number.isFinite(otherTs) && Math.abs(ts - otherTs) <= ONE_DAY_MS);
-    const isProlonged =
-      row.duration_bucket === "> 5 min" || (row.duration_minutes !== null && row.duration_minutes > 5);
-
-    return {
-      id: row.id,
-      occurred_at: row.occurred_at,
-      duration_bucket: row.duration_bucket,
-      duration_minutes: row.duration_minutes,
-      seizure_type: row.seizure_type,
-      signs: parseJsonArray(row.signs_json),
-      triggers: parseJsonArray(row.triggers_json),
-      pre_ictal: row.pre_ictal,
-      post_ictal: row.post_ictal,
-      recovery_minutes: row.recovery_minutes,
-      rescue_given: row.rescue_given === 1,
-      rescue_details: row.rescue_details,
-      video_url: row.video_url,
-      notes: row.notes,
-      recorded_by_id: row.recorded_by_id,
-      recorded_by_name: row.recorded_by_name,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-      alerts: {
-        cluster24h: hasCluster,
-        prolonged: isProlonged,
-      },
-    };
-  });
-}
-
-function computeDaysWithoutSeizure(latestOccurredAt: string | null): number | null {
-  if (!latestOccurredAt) return null;
-  const ts = new Date(latestOccurredAt).getTime();
-  if (!Number.isFinite(ts)) return null;
-  const diffDays = Math.floor((Date.now() - ts) / (1000 * 60 * 60 * 24));
-  return Math.max(0, diffDays);
-}
+import {
+  computeDaysWithoutSeizure,
+  enrichSeizures,
+  parseClinicalTimestamp,
+  toBrtDateTimePrefix,
+  type SeizureRow,
+} from "../lib/clinicalMath.ts";
 
 export const clinicalRoutes = new Hono<AppEnv>();
 clinicalRoutes.use("*", requireAuth);
@@ -96,10 +29,6 @@ const DEFAULT_SEIZURES_LIMIT = 100;
 const MAX_SEIZURES_LIMIT = 500;
 const DEFAULT_LIST_LIMIT = 100;
 const MAX_LIST_LIMIT = 200;
-const REPORT_SEIZURES_LIMIT = 500;
-const REPORT_CHANGES_LIMIT = 200;
-const REPORT_WEIGHTS_LIMIT = 100;
-const REPORT_EXAMS_LIMIT = 100;
 
 function parsePagination(
   limitRaw: string | undefined,
@@ -115,31 +44,33 @@ function parsePagination(
 }
 
 clinicalRoutes.get("/dashboard", async (c) => {
-  const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const thirtyDaysAgoBrt = toBrtDateTimePrefix(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
   const [profile, medsRes, latestWeight, seizuresRes, count30Res] = await Promise.all([
     c.env.DB.prepare("SELECT * FROM pet_profile WHERE id = 1").first(),
-    c.env.DB.prepare("SELECT * FROM medications WHERE active = 1 ORDER BY started_at DESC, id DESC").all(),
+    c.env.DB.prepare("SELECT * FROM medications WHERE active = 1 ORDER BY started_at DESC, id DESC").all<MedicationRow>(),
     c.env.DB.prepare("SELECT * FROM weight_logs ORDER BY measured_at DESC, id DESC LIMIT 1").first(),
-    c.env.DB.prepare("SELECT * FROM seizures ORDER BY occurred_at DESC, id DESC LIMIT 30").all<SeizureRow>(),
+    c.env.DB.prepare("SELECT * FROM seizures ORDER BY occurred_at DESC, id DESC LIMIT 31").all<SeizureRow>(),
     c.env.DB.prepare("SELECT COUNT(*) as total FROM seizures WHERE occurred_at >= ?")
-      .bind(thirtyDaysAgoIso)
+      .bind(thirtyDaysAgoBrt)
       .first<{ total: number }>(),
   ]);
 
-  const enriched = enrichSeizures(seizuresRes.results);
+  const rows = seizuresRes.results;
+  const neighborTs = rows.length > 30 ? [parseClinicalTimestamp(rows[30].occurred_at)] : [];
+  const enriched = enrichSeizures(rows.slice(0, 30), neighborTs);
   const latestSeizure = enriched[0] ?? null;
   const daysWithoutSeizure = computeDaysWithoutSeizure(latestSeizure?.occurred_at ?? null);
   const last30DaysCount = count30Res?.total ?? 0;
 
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const recentAlerts = enriched.filter(
-    (s) => new Date(s.occurred_at).getTime() >= sevenDaysAgo && (s.alerts.cluster24h || s.alerts.prolonged)
+    (s) => parseClinicalTimestamp(s.occurred_at) >= sevenDaysAgo && (s.alerts.cluster24h || s.alerts.prolonged)
   );
 
   return c.json({
     profile,
-    activeMedications: medsRes.results,
+    activeMedications: medsRes.results.map(mapMedicationRow),
     latestWeight,
     daysWithoutSeizure,
     last30DaysCount,
@@ -189,12 +120,29 @@ clinicalRoutes.get("/seizures", async (c) => {
 
   const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
   const sql = `SELECT * FROM seizures ${where} ORDER BY occurred_at DESC, id DESC LIMIT ? OFFSET ?`;
-  const { results } = await c.env.DB.prepare(sql).bind(...params, limit + 1, offset).all<SeizureRow>();
+
+  const [mainRes, prevNeighbor] = await Promise.all([
+    c.env.DB.prepare(sql).bind(...params, limit + 1, offset).all<SeizureRow>(),
+    offset > 0
+      ? c.env.DB.prepare(`SELECT occurred_at FROM seizures ${where} ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?`)
+          .bind(...params, offset - 1)
+          .first<{ occurred_at: string }>()
+      : Promise.resolve(null),
+  ]);
+
+  const results = mainRes.results;
   const hasMore = results.length > limit;
   const page = hasMore ? results.slice(0, limit) : results;
+  const neighborTimestamps: number[] = [];
+  if (prevNeighbor?.occurred_at) {
+    neighborTimestamps.push(parseClinicalTimestamp(prevNeighbor.occurred_at));
+  }
+  if (hasMore && results[limit]?.occurred_at) {
+    neighborTimestamps.push(parseClinicalTimestamp(results[limit].occurred_at));
+  }
 
   return c.json({
-    seizures: enrichSeizures(page),
+    seizures: enrichSeizures(page, neighborTimestamps),
     pagination: { limit, offset, hasMore },
   });
 });
@@ -312,14 +260,14 @@ clinicalRoutes.get("/medications", async (c) => {
     MAX_LIST_LIMIT
   );
   const [meds, changes] = await Promise.all([
-    c.env.DB.prepare("SELECT * FROM medications ORDER BY active DESC, started_at DESC, id DESC").all(),
+    c.env.DB.prepare("SELECT * FROM medications ORDER BY active DESC, started_at DESC, id DESC").all<MedicationRow>(),
     c.env.DB.prepare("SELECT * FROM medication_changes ORDER BY changed_at DESC, id DESC LIMIT ? OFFSET ?")
       .bind(limit + 1, offset)
       .all(),
   ]);
   const hasMoreChanges = changes.results.length > limit;
   return c.json({
-    medications: meds.results,
+    medications: meds.results.map(mapMedicationRow),
     changes: hasMoreChanges ? changes.results.slice(0, limit) : changes.results,
     pagination: { limit, offset, hasMore: hasMoreChanges },
   });
@@ -336,9 +284,9 @@ clinicalRoutes.post("/medications", async (c) => {
   try {
     const [insertRes] = await c.env.DB.batch([
       c.env.DB.prepare(
-        `INSERT INTO medications (name, dosage, schedule_text, notes, active, started_at)
-         VALUES (?, ?, ?, ?, 1, ?) RETURNING *`
-      ).bind(d.name, d.dosage, d.schedule_text, d.notes, d.started_at),
+        `INSERT INTO medications (name, dosage, schedule_text, reminder_times_json, notes, active, started_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?) RETURNING *`
+      ).bind(d.name, d.dosage, d.schedule_text, JSON.stringify(d.reminder_times), d.notes, d.started_at),
       c.env.DB.prepare(
         `INSERT INTO medication_changes (
           medication_id, medication_name, change_type, previous_dosage, new_dosage, reason, changed_at, recorded_by_id, recorded_by_name
@@ -346,7 +294,8 @@ clinicalRoutes.post("/medications", async (c) => {
       ).bind(d.name, d.dosage, d.reason || "Início do protocolo", d.started_at, user.id, user.name),
     ]);
 
-    const med = (insertRes.results?.[0] as { id: number; name: string; dosage: string } | undefined) ?? null;
+    const rawMed = insertRes.results?.[0] as MedicationRow | undefined;
+    const med = rawMed ? mapMedicationRow(rawMed) : null;
     console.log(JSON.stringify({ event: "medication_created", medicationId: med?.id, userId: user.id }));
     return c.json({ medication: med }, 201);
   } catch (err) {
@@ -382,9 +331,9 @@ clinicalRoutes.post("/medications/batch", async (c) => {
   for (const d of medications) {
     statements.push(
       c.env.DB.prepare(
-        `INSERT INTO medications (name, dosage, schedule_text, notes, active, started_at)
-         VALUES (?, ?, ?, ?, 1, ?)`
-      ).bind(d.name, d.dosage, d.schedule_text, d.notes, d.started_at),
+        `INSERT INTO medications (name, dosage, schedule_text, reminder_times_json, notes, active, started_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?)`
+      ).bind(d.name, d.dosage, d.schedule_text, JSON.stringify(d.reminder_times), d.notes, d.started_at),
       c.env.DB.prepare(
         `INSERT INTO medication_changes (
           medication_id, medication_name, change_type, previous_dosage, new_dosage, reason, changed_at, recorded_by_id, recorded_by_name
@@ -414,7 +363,7 @@ clinicalRoutes.post("/medications/:id/adjust", async (c) => {
 
   const existing = await c.env.DB.prepare("SELECT * FROM medications WHERE id = ?")
     .bind(id)
-    .first<{ id: number; name: string; dosage: string; schedule_text: string; notes: string; active: number }>();
+    .first<MedicationRow>();
 
   if (!existing) return c.json({ error: "Medicação não encontrada." }, 404);
 
@@ -427,15 +376,17 @@ clinicalRoutes.post("/medications/:id/adjust", async (c) => {
   const nextActive = d.change_type === "suspensao" ? 0 : 1;
   const nextDosage = d.change_type === "suspensao" ? existing.dosage : (d.new_dosage || existing.dosage);
   const nextSchedule = d.schedule_text !== undefined ? d.schedule_text : existing.schedule_text;
+  const nextRemindersJson =
+    d.reminder_times !== undefined ? JSON.stringify(d.reminder_times) : (existing.reminder_times_json ?? "[]");
   const nextNotes = d.notes !== undefined ? d.notes : existing.notes;
   const endedAt = d.change_type === "suspensao" ? d.changed_at : null;
 
   try {
     const [updateRes] = await c.env.DB.batch([
       c.env.DB.prepare(
-        `UPDATE medications SET dosage = ?, schedule_text = ?, notes = ?, active = ?, ended_at = ?
+        `UPDATE medications SET dosage = ?, schedule_text = ?, reminder_times_json = ?, notes = ?, active = ?, ended_at = ?
          WHERE id = ? RETURNING *`
-      ).bind(nextDosage, nextSchedule, nextNotes, nextActive, endedAt, id),
+      ).bind(nextDosage, nextSchedule, nextRemindersJson, nextNotes, nextActive, endedAt, id),
       c.env.DB.prepare(
         `INSERT INTO medication_changes (
           medication_id, medication_name, change_type, previous_dosage, new_dosage, reason, changed_at, recorded_by_id, recorded_by_name
@@ -454,13 +405,33 @@ clinicalRoutes.post("/medications/:id/adjust", async (c) => {
       ),
     ]);
 
-    const updated = updateRes.results?.[0] ?? null;
+    const rawUpdated = updateRes.results?.[0] as MedicationRow | undefined;
+    const updated = rawUpdated ? mapMedicationRow(rawUpdated) : null;
     console.log(JSON.stringify({ event: "medication_adjusted", medicationId: id, changeType: d.change_type, userId: user.id }));
     return c.json({ medication: updated });
   } catch (err) {
     console.error(JSON.stringify({ event: "medication_adjust_error", error: err instanceof Error ? err.message : String(err) }));
     return c.json({ error: "Não foi possível registrar o ajuste. Nenhuma alteração foi gravada." }, 500);
   }
+});
+
+clinicalRoutes.patch("/medications/:id/reminders", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ error: "ID inválido." }, 400);
+
+  const parsed = medicationRemindersSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Horários inválidos." }, 400);
+  }
+
+  const updated = await c.env.DB.prepare(
+    "UPDATE medications SET reminder_times_json = ? WHERE id = ? RETURNING *"
+  )
+    .bind(JSON.stringify(parsed.data.reminder_times), id)
+    .first<MedicationRow>();
+
+  if (!updated) return c.json({ error: "Medicação não encontrada." }, 404);
+  return c.json({ medication: mapMedicationRow(updated) });
 });
 
 const ALLOWED_PRESCRIPTION_TYPES = new Set([
@@ -620,143 +591,63 @@ clinicalRoutes.delete("/exams/:id", async (c) => {
 clinicalRoutes.get("/report", async (c) => {
   const from = c.req.query("from")?.trim() || "";
   const to = c.req.query("to")?.trim() || "";
-  const toBound = to && to.length === 10 ? `${to}T23:59:59` : to;
+  const data = await buildReportData(c.env.DB, from, to);
+  return c.json(data);
+});
 
-  const seizureClauses: string[] = [];
-  const seizureParams: unknown[] = [];
-  if (from) {
-    seizureClauses.push("occurred_at >= ?");
-    seizureParams.push(from);
+clinicalRoutes.get("/report/shares", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, label, period_from, period_to, include_weights, include_exams, expires_at, created_by_name, created_at
+     FROM vet_share_links
+     WHERE expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     ORDER BY created_at DESC
+     LIMIT 20`
+  ).all();
+  return c.json({ shares: results });
+});
+
+clinicalRoutes.post("/report/share", async (c) => {
+  const user = c.get("user");
+  const parsed = vetShareCreateSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Dados inválidos." }, 400);
   }
-  if (toBound) {
-    seizureClauses.push("occurred_at <= ?");
-    seizureParams.push(toBound);
-  }
-  const seizureWhere = seizureClauses.length ? `WHERE ${seizureClauses.join(" AND ")}` : "";
+  const d = parsed.data;
+  const token = generateShareToken(24);
+  const tokenHash = await sha256Hex(token);
+  const expiresAt = new Date(Date.now() + d.expiresInDays * 24 * 60 * 60 * 1000).toISOString();
 
-  const fromDate = from ? from.slice(0, 10) : "";
-  const toDate = to ? to.slice(0, 10) : "";
+  // Limpeza oportunista de links já expirados
+  await c.env.DB.prepare(
+    "DELETE FROM vet_share_links WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+  ).run();
 
-  const changeClauses: string[] = [];
-  const changeParams: unknown[] = [];
-  if (fromDate) {
-    changeClauses.push("changed_at >= ?");
-    changeParams.push(fromDate);
-  }
-  if (toDate) {
-    changeClauses.push("changed_at <= ?");
-    changeParams.push(toDate);
-  }
-  const changeWhere = changeClauses.length ? `WHERE ${changeClauses.join(" AND ")}` : "";
+  const created = await c.env.DB.prepare(
+    `INSERT INTO vet_share_links (
+      token_hash, label, period_from, period_to, include_weights, include_exams, expires_at, created_by_id, created_by_name
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    RETURNING id, label, period_from, period_to, include_weights, include_exams, expires_at, created_by_name, created_at`
+  )
+    .bind(
+      tokenHash,
+      d.label,
+      d.from,
+      d.to,
+      d.includeWeights ? 1 : 0,
+      d.includeExams ? 1 : 0,
+      expiresAt,
+      user.id,
+      user.name
+    )
+    .first();
 
-  const weightClauses: string[] = [];
-  const weightParams: unknown[] = [];
-  if (fromDate) {
-    weightClauses.push("measured_at >= ?");
-    weightParams.push(fromDate);
-  }
-  if (toDate) {
-    weightClauses.push("measured_at <= ?");
-    weightParams.push(toDate);
-  }
-  const weightWhere = weightClauses.length ? `WHERE ${weightClauses.join(" AND ")}` : "";
+  console.log(JSON.stringify({ event: "vet_share_created", userId: user.id, expiresInDays: d.expiresInDays }));
+  return c.json({ share: created, token }, 201);
+});
 
-  const examClauses: string[] = [];
-  const examParams: unknown[] = [];
-  if (fromDate) {
-    examClauses.push("event_date >= ?");
-    examParams.push(fromDate);
-  }
-  if (toDate) {
-    examClauses.push("event_date <= ?");
-    examParams.push(toDate);
-  }
-  const examWhere = examClauses.length ? `WHERE ${examClauses.join(" AND ")}` : "";
-
-  const [profile, activeMeds, latestWeight, seizuresRes, changesRes, weightsRes, examsRes, latestSeizureRow] =
-    await Promise.all([
-      c.env.DB.prepare("SELECT * FROM pet_profile WHERE id = 1").first(),
-      c.env.DB.prepare("SELECT * FROM medications WHERE active = 1 ORDER BY started_at DESC").all(),
-      c.env.DB.prepare("SELECT * FROM weight_logs ORDER BY measured_at DESC, id DESC LIMIT 1").first(),
-      c.env.DB.prepare(`SELECT * FROM seizures ${seizureWhere} ORDER BY occurred_at DESC, id DESC LIMIT ?`)
-        .bind(...seizureParams, REPORT_SEIZURES_LIMIT + 1)
-        .all<SeizureRow>(),
-      c.env.DB.prepare(`SELECT * FROM medication_changes ${changeWhere} ORDER BY changed_at DESC, id DESC LIMIT ?`)
-        .bind(...changeParams, REPORT_CHANGES_LIMIT + 1)
-        .all(),
-      c.env.DB.prepare(`SELECT * FROM weight_logs ${weightWhere} ORDER BY measured_at DESC, id DESC LIMIT ?`)
-        .bind(...weightParams, REPORT_WEIGHTS_LIMIT + 1)
-        .all(),
-      c.env.DB.prepare(`SELECT * FROM exams_appointments ${examWhere} ORDER BY event_date DESC, id DESC LIMIT ?`)
-        .bind(...examParams, REPORT_EXAMS_LIMIT + 1)
-        .all(),
-      c.env.DB.prepare("SELECT occurred_at FROM seizures ORDER BY occurred_at DESC LIMIT 1").first<{
-        occurred_at: string;
-      }>(),
-    ]);
-
-  const seizuresTruncated = seizuresRes.results.length > REPORT_SEIZURES_LIMIT;
-  const changesTruncated = changesRes.results.length > REPORT_CHANGES_LIMIT;
-  const weightsTruncated = weightsRes.results.length > REPORT_WEIGHTS_LIMIT;
-  const examsTruncated = examsRes.results.length > REPORT_EXAMS_LIMIT;
-
-  const seizures = enrichSeizures(
-    seizuresTruncated ? seizuresRes.results.slice(0, REPORT_SEIZURES_LIMIT) : seizuresRes.results
-  );
-  const medicationChanges = changesTruncated
-    ? changesRes.results.slice(0, REPORT_CHANGES_LIMIT)
-    : changesRes.results;
-  const weights = weightsTruncated ? weightsRes.results.slice(0, REPORT_WEIGHTS_LIMIT) : weightsRes.results;
-  const exams = examsTruncated ? examsRes.results.slice(0, REPORT_EXAMS_LIMIT) : examsRes.results;
-  const approxMinutesMap: Record<string, number> = {
-    "< 1 min": 0.75,
-    "1-2 min": 1.5,
-    "2-5 min": 3.5,
-    "> 5 min": 6,
-  };
-  const durations = seizures.map((s) => s.duration_minutes ?? approxMinutesMap[s.duration_bucket] ?? 1);
-  const avgDurationMin = durations.length
-    ? Number((durations.reduce((a, b) => a + b, 0) / durations.length).toFixed(1))
-    : null;
-  const maxDurationMin = durations.length ? Math.max(...durations) : null;
-
-  // Average interval in days between consecutive seizures in period
-  let avgIntervalDays: number | null = null;
-  if (seizures.length >= 2) {
-    const asc = [...seizures].sort((a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime());
-    const intervals: number[] = [];
-    for (let i = 1; i < asc.length; i++) {
-      const diff = (new Date(asc[i].occurred_at).getTime() - new Date(asc[i - 1].occurred_at).getTime()) / (1000 * 60 * 60 * 24);
-      intervals.push(Math.max(0, diff));
-    }
-    avgIntervalDays = Number((intervals.reduce((a, b) => a + b, 0) / intervals.length).toFixed(1));
-  }
-
-  return c.json({
-    generatedAt: new Date().toISOString(),
-    period: { from: from || null, to: to || null },
-    profile,
-    latestWeight,
-    activeMedications: activeMeds.results,
-    summary: {
-      totalSeizures: seizures.length,
-      daysWithoutSeizure: computeDaysWithoutSeizure(latestSeizureRow?.occurred_at ?? null),
-      avgDurationMin,
-      maxDurationMin,
-      avgIntervalDays,
-      prolongedCount: seizures.filter((s) => s.alerts.prolonged).length,
-      clusterCount: seizures.filter((s) => s.alerts.cluster24h).length,
-      rescueCount: seizures.filter((s) => s.rescue_given).length,
-    },
-    seizures,
-    medicationChanges,
-    weights,
-    exams,
-    limits: {
-      seizures: { limit: REPORT_SEIZURES_LIMIT, truncated: seizuresTruncated },
-      medicationChanges: { limit: REPORT_CHANGES_LIMIT, truncated: changesTruncated },
-      weights: { limit: REPORT_WEIGHTS_LIMIT, truncated: weightsTruncated },
-      exams: { limit: REPORT_EXAMS_LIMIT, truncated: examsTruncated },
-    },
-  });
+clinicalRoutes.delete("/report/shares/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ error: "ID inválido." }, 400);
+  await c.env.DB.prepare("DELETE FROM vet_share_links WHERE id = ?").bind(id).run();
+  return c.json({ ok: true });
 });

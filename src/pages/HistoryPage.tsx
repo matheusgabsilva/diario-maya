@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Search, Video, Pencil, Trash2, AlertTriangle } from "lucide-react";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
@@ -29,9 +29,12 @@ export function HistoryPage({
   const [to, setTo] = useState("");
   const [type, setType] = useState<string>("");
   const [q, setQ] = useState("");
+  const [submittedQ, setSubmittedQ] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const requestIdRef = useRef(0);
 
-  async function loadSeizures(offset = 0, append = false) {
+  async function loadSeizures(offset = 0, append = false, queryText = submittedQ) {
+    const reqId = ++requestIdRef.current;
     if (append) {
       setLoadingMore(true);
     } else {
@@ -42,27 +45,31 @@ export function HistoryPage({
     if (from) params.set("from", from);
     if (to) params.set("to", to);
     if (type) params.set("type", type);
-    if (q.trim()) params.set("q", q.trim());
+    if (queryText.trim()) params.set("q", queryText.trim());
     if (offset > 0) params.set("offset", String(offset));
 
     try {
       const res = await apiFetch<{ seizures: Seizure[]; pagination?: PaginationInfo }>(
         `/api/seizures?${params.toString()}`
       );
+      if (reqId !== requestIdRef.current) return;
       setSeizures((prev) => (append ? [...prev, ...res.seizures] : res.seizures));
       setHasMore(Boolean(res.pagination?.hasMore));
     } catch (err) {
+      if (reqId !== requestIdRef.current) return;
       setError(err instanceof Error ? err.message : "Erro ao carregar histórico.");
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
   useEffect(() => {
-    void loadSeizures();
+    void loadSeizures(0, false, submittedQ);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken, from, to, type]);
+  }, [refreshToken, from, to, type, submittedQ]);
 
   async function handleDelete(id: number) {
     if (!window.confirm("Tem certeza que deseja excluir este registro de crise?")) return;
@@ -70,7 +77,7 @@ export function HistoryPage({
     try {
       await apiFetch(`/api/seizures/${id}`, { method: "DELETE" });
       onDeleted();
-      await loadSeizures();
+      await loadSeizures(0, false, submittedQ);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao excluir.");
     } finally {
@@ -78,23 +85,14 @@ export function HistoryPage({
     }
   }
 
-  const hasFilters = Boolean(from || to || type || q.trim());
+  const hasFilters = Boolean(from || to || type || q.trim() || submittedQ.trim());
 
-  async function clearFilters() {
+  function clearFilters() {
     setFrom("");
     setTo("");
     setType("");
     setQ("");
-    setLoading(true);
-    setError("");
-    try {
-      const res = await apiFetch<{ seizures: Seizure[] }>("/api/seizures");
-      setSeizures(res.seizures);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar histórico.");
-    } finally {
-      setLoading(false);
-    }
+    setSubmittedQ("");
   }
 
   return (
@@ -120,7 +118,12 @@ export function HistoryPage({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void loadSeizures();
+          const trimmed = q.trim();
+          if (trimmed === submittedQ) {
+            void loadSeizures(0, false, trimmed);
+          } else {
+            setSubmittedQ(trimmed);
+          }
         }}
         className="bg-surface border border-border rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
       >
@@ -233,7 +236,9 @@ export function HistoryPage({
                         {formatDateTime(s.occurred_at)}
                       </span>
                       <span className="px-2.5 py-0.5 rounded-lg bg-surface-muted font-mono text-xs font-semibold text-ink">
-                        {s.duration_minutes ? `${s.duration_minutes} min (${s.duration_bucket})` : s.duration_bucket}
+                        {s.duration_minutes !== null && s.duration_minutes !== undefined
+                          ? `${s.duration_minutes} min (${s.duration_bucket})`
+                          : s.duration_bucket}
                       </span>
                       <span className="px-2.5 py-0.5 rounded-lg bg-primary-soft text-primary text-xs font-semibold">
                         {SEIZURE_TYPE_LABELS[s.seizure_type]}

@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   Activity,
 } from "lucide-react";
+import { MedicationRemindersCard } from "../components/MedicationRemindersCard.tsx";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { SEIZURE_TYPE_LABELS, formatDateTime, phoneHref, safeExternalUrl, whatsappHref } from "../lib/format.ts";
 import type { DashboardData, Seizure, User } from "../types.ts";
@@ -20,6 +21,7 @@ interface HomePageProps {
   loading: boolean;
   error?: string;
   onRetry?: () => void;
+  onRefresh?: () => void;
   onNewSeizure: () => void;
   onEditSeizure: (s: Seizure) => void;
   onOpenTab: (tab: "history" | "record" | "report" | "admin") => void;
@@ -31,6 +33,7 @@ export function HomePage({
   loading,
   error,
   onRetry,
+  onRefresh,
   onNewSeizure,
   onEditSeizure,
   onOpenTab,
@@ -283,6 +286,13 @@ export function HomePage({
         </div>
       </section>
 
+      {/* Lembretes de medicação e notificações no celular */}
+      <MedicationRemindersCard
+        petName={profile.name}
+        medications={activeMedications}
+        onUpdated={() => onRefresh?.()}
+      />
+
       {/* Registros recentes */}
       <section className="bg-surface border border-border rounded-2xl p-5 space-y-3.5">
         <div className="flex items-center justify-between">
@@ -317,7 +327,7 @@ export function HomePage({
                         {formatDateTime(s.occurred_at)}
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-surface-muted text-xs font-mono font-medium text-ink">
-                        {s.duration_minutes ? `${s.duration_minutes} min` : s.duration_bucket}
+                        {s.duration_minutes !== null && s.duration_minutes !== undefined ? `${s.duration_minutes} min` : s.duration_bucket}
                       </span>
                       <span className="text-xs text-ink-muted">
                         {SEIZURE_TYPE_LABELS[s.seizure_type]}
