@@ -1,6 +1,6 @@
 // Service Worker com cache de App Shell para consulta offline de emergência, sem cachear dados da API.
-const SHELL_CACHE = "maya-shell-v1";
-const PRECACHE_URLS = ["/", "/index.html", "/manifest.webmanifest", "/maya-logo.png", "/icon-192.png"];
+const SHELL_CACHE = "maya-shell-v2";
+const PRECACHE_URLS = ["/", "/manifest.webmanifest", "/maya-logo.png", "/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -33,13 +33,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && !res.redirected) {
             const copy = res.clone();
-            void caches.open(SHELL_CACHE).then((c) => c.put("/index.html", copy));
+            void caches.open(SHELL_CACHE).then((c) => c.put("/", copy));
           }
           return res;
         })
-        .catch(async () => (await caches.match("/index.html")) || (await caches.match("/")) || Response.error())
+        .catch(async () => (await caches.match("/")) || Response.error())
     );
     return;
   }
