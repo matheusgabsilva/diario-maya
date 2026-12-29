@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, Printer } from "lucide-react";
+import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
 import {
   CHANGE_TYPE_LABELS,
@@ -196,15 +197,24 @@ export function ReportPage() {
       </section>
 
       {error && (
-        <div className="no-print rounded-xl bg-danger-soft border border-danger/25 px-4 py-3 text-sm text-danger">
-          {error}
+        <div className="no-print">
+          <ErrorCard message={error} onRetry={() => void loadReport(from, to)} />
         </div>
       )}
 
-      {loading || !report ? (
+      {error && !report ? null : loading || !report ? (
         <div className="h-64 rounded-2xl bg-surface border border-border animate-pulse" />
       ) : (
         <div className="print-sheet bg-surface border border-border rounded-2xl p-6 sm:p-8 space-y-6">
+          {report.limits &&
+            (report.limits.seizures.truncated ||
+              report.limits.medicationChanges.truncated ||
+              report.limits.weights.truncated ||
+              report.limits.exams.truncated) && (
+              <div className="no-print rounded-xl bg-warning-soft border border-warning/30 px-4 py-2.5 text-xs text-warning">
+                Parte do histórico atingiu o limite seguro de exibição para este período. Reduza o intervalo de datas para ver todos os registros.
+              </div>
+            )}
           {/* Cabeçalho do Prontuário */}
           <header className="border-b border-border pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div>
@@ -215,7 +225,9 @@ export function ReportPage() {
                 {[
                   report.profile.breed,
                   report.profile.birth_date ? `Nasc.: ${formatDate(report.profile.birth_date)}` : "",
-                  report.weights[0] ? `Último peso: ${report.weights[0].weight_kg.toFixed(1)} kg` : "",
+                  (report.latestWeight ?? report.weights[0])
+                    ? `Último peso: ${(report.latestWeight ?? report.weights[0]).weight_kg.toFixed(1)} kg`
+                    : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}

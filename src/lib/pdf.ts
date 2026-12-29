@@ -57,10 +57,11 @@ export function downloadReportPdf(
   doc.setTextColor(...INK);
   doc.text(`Prontuário de Acompanhamento — ${report.profile.name}`, margin, y + 4);
 
+  const headerWeight = report.latestWeight ?? report.weights[0];
   const metaParts = [
     report.profile.breed,
     report.profile.birth_date ? `Nasc.: ${formatDate(report.profile.birth_date)}` : "",
-    report.weights[0] ? `Último peso: ${report.weights[0].weight_kg.toFixed(1)} kg` : "",
+    headerWeight ? `Último peso: ${headerWeight.weight_kg.toFixed(1)} kg` : "",
   ].filter(Boolean);
   if (metaParts.length > 0) {
     doc.setFont("helvetica", "normal");

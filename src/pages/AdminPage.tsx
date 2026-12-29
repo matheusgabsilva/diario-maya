@@ -203,8 +203,19 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
   async function downloadCsvSeizures() {
     setError("");
     try {
-      const res = await apiFetch<{ seizures: Seizure[] }>("/api/seizures");
-      const csv = exportSeizuresToCsv(res.seizures);
+      const all: Seizure[] = [];
+      let offset = 0;
+      const limit = 500;
+      while (true) {
+        const res = await apiFetch<{
+          seizures: Seizure[];
+          pagination?: { hasMore: boolean };
+        }>(`/api/seizures?limit=${limit}&offset=${offset}`);
+        all.push(...res.seizures);
+        if (!res.pagination?.hasMore || res.seizures.length === 0) break;
+        offset += res.seizures.length;
+      }
+      const csv = exportSeizuresToCsv(all);
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

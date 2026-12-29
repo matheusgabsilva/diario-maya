@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Plus, Search, Video, Pencil, Trash2, AlertTriangle } from "lucide-react";
+import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
 import { SEIZURE_TYPE_LABELS, formatDateTime, safeExternalUrl } from "../lib/format.ts";
-import type { Seizure, SeizureType, User } from "../types.ts";
+import type { PaginationInfo, Seizure, SeizureType, User } from "../types.ts";
 
 interface HistoryPageProps {
   user: User;
@@ -21,6 +22,8 @@ export function HistoryPage({
 }: HistoryPageProps) {
   const [seizures, setSeizures] = useState<Seizure[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -28,22 +31,31 @@ export function HistoryPage({
   const [q, setQ] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  async function loadSeizures() {
-    setLoading(true);
+  async function loadSeizures(offset = 0, append = false) {
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
     setError("");
     const params = new URLSearchParams();
     if (from) params.set("from", from);
     if (to) params.set("to", to);
     if (type) params.set("type", type);
     if (q.trim()) params.set("q", q.trim());
+    if (offset > 0) params.set("offset", String(offset));
 
     try {
-      const res = await apiFetch<{ seizures: Seizure[] }>(`/api/seizures?${params.toString()}`);
-      setSeizures(res.seizures);
+      const res = await apiFetch<{ seizures: Seizure[]; pagination?: PaginationInfo }>(
+        `/api/seizures?${params.toString()}`
+      );
+      setSeizures((prev) => (append ? [...prev, ...res.seizures] : res.seizures));
+      setHasMore(Boolean(res.pagination?.hasMore));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao carregar histórico.");
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }
 
@@ -190,9 +202,7 @@ export function HistoryPage({
       </form>
 
       {error && (
-        <div className="rounded-xl bg-danger-soft border border-danger/25 px-4 py-3 text-sm text-danger">
-          {error}
-        </div>
+        <ErrorCard message={error} onRetry={() => void loadSeizures()} />
       )}
 
       {loading ? (
@@ -200,7 +210,7 @@ export function HistoryPage({
           <div className="h-32 rounded-2xl bg-surface border border-border animate-pulse" />
           <div className="h-32 rounded-2xl bg-surface border border-border animate-pulse" />
         </div>
-      ) : seizures.length === 0 ? (
+      ) : error && seizures.length === 0 ? null : seizures.length === 0 ? (
         <div className="bg-surface border border-border rounded-2xl p-8 text-center space-y-2">
           <p className="text-sm font-medium text-ink">Nenhum registro encontrado para os filtros atuais.</p>
           <p className="text-xs text-ink-muted">
@@ -333,6 +343,18 @@ export function HistoryPage({
               </article>
             );
           })}
+          {hasMore && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => void loadSeizures(seizures.length, true)}
+                className="px-5 py-2.5 rounded-xl border border-border bg-surface hover:bg-surface-muted disabled:opacity-60 text-sm font-semibold text-ink cursor-pointer"
+              >
+                {loadingMore ? "Carregando..." : "Carregar mais registros"}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

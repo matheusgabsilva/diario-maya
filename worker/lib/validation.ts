@@ -14,7 +14,7 @@ export const setupSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  userId: z.number().int().positive(),
+  name: z.string().trim().min(1, "Informe seu nome.").max(60),
   pin: pinSchema,
 });
 
@@ -69,6 +69,11 @@ export const medicationInputSchema = z.object({
   notes: z.string().trim().max(600).optional().default(""),
   started_at: z.string().trim().min(8),
   reason: z.string().trim().max(400).optional().default(""),
+});
+
+export const medicationBatchSchema = z.object({
+  batchId: z.string().trim().min(8, "Identificador de lote inválido.").max(80),
+  medications: z.array(medicationInputSchema).min(1, "Informe ao menos uma medicação.").max(20),
 });
 
 export const medicationAdjustSchema = z.object({

@@ -71,6 +71,26 @@ export async function verifyPin(pin: string, storedHashHex: string, storedSaltHe
   return timingSafeEqualBytes(fromHex(hashHex), fromHex(storedHashHex));
 }
 
+const DUMMY_SALT_HEX = "00112233445566778899aabbccddeeff";
+
+export async function verifyDummyPin(pin: string): Promise<void> {
+  await hashPin(pin, DUMMY_SALT_HEX);
+}
+
+export async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(input));
+  return toHex(new Uint8Array(digest));
+}
+
+export function normalizeMemberName(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase("pt-BR");
+}
+
 export interface SessionPayload {
   uid: number;
   role: "admin" | "family";

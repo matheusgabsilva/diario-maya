@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   Activity,
 } from "lucide-react";
+import { ErrorCard } from "../components/StatusViews.tsx";
 import { SEIZURE_TYPE_LABELS, formatDateTime, phoneHref, safeExternalUrl, whatsappHref } from "../lib/format.ts";
 import type { DashboardData, Seizure, User } from "../types.ts";
 
@@ -17,6 +18,8 @@ interface HomePageProps {
   user: User;
   data: DashboardData | null;
   loading: boolean;
+  error?: string;
+  onRetry?: () => void;
   onNewSeizure: () => void;
   onEditSeizure: (s: Seizure) => void;
   onOpenTab: (tab: "history" | "record" | "report" | "admin") => void;
@@ -26,10 +29,16 @@ export function HomePage({
   user,
   data,
   loading,
+  error,
+  onRetry,
   onNewSeizure,
   onEditSeizure,
   onOpenTab,
 }: HomePageProps) {
+  if (error && !data) {
+    return <ErrorCard message={error} onRetry={onRetry} />;
+  }
+
   if (loading || !data) {
     return (
       <div className="space-y-4">

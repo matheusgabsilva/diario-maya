@@ -31,6 +31,11 @@ app.use("/api/*", async (c, next) => {
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   c.header("Cache-Control", "no-store");
+
+  const contentType = c.res.headers.get("content-type");
+  if (contentType && contentType.includes("application/json") && !contentType.toLowerCase().includes("charset=")) {
+    c.res.headers.set("content-type", "application/json; charset=utf-8");
+  }
 });
 
 app.onError((err, c) => {

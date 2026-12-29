@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Scale, Pill, Stethoscope, Plus, ExternalLink, Trash2, Check } from "lucide-react";
 import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
+import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
 import {
   CHANGE_TYPE_LABELS,
@@ -31,6 +32,7 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
   const [weights, setWeights] = useState<WeightLog[]>([]);
   const [exams, setExams] = useState<ExamRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
 
@@ -70,7 +72,7 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
 
   async function loadAll() {
     setLoading(true);
-    setError("");
+    setLoadError("");
     try {
       const [medRes, wRes, exRes] = await Promise.all([
         apiFetch<{ medications: Medication[]; changes: MedicationChange[] }>("/api/medications"),
@@ -82,7 +84,7 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
       setWeights(wRes.weights);
       setExams(exRes.exams);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar ficha.");
+      setLoadError(err instanceof Error ? err.message : "Erro ao carregar ficha.");
     } finally {
       setLoading(false);
     }
@@ -234,8 +236,12 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
         </div>
       )}
 
+      {loadError && (
+        <ErrorCard message={loadError} onRetry={() => void loadAll()} />
+      )}
+
       {error && (
-        <div className="rounded-xl bg-danger-soft border border-danger/25 px-4 py-3 text-sm text-danger">
+        <div role="alert" className="rounded-xl bg-danger-soft border border-danger/25 px-4 py-3 text-sm text-danger">
           {error}
         </div>
       )}

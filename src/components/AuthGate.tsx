@@ -1,7 +1,33 @@
-import { useEffect, useState } from "react";
-import { ShieldCheck, Delete, ArrowRight } from "lucide-react";
+import { useState } from "react";
+import { Delete, ArrowRight } from "lucide-react";
 import { apiFetch } from "../lib/api.ts";
 import type { User } from "../types.ts";
+
+const LAST_MEMBER_STORAGE_KEY = "maya_last_member_name";
+
+function readSavedMemberName(): string {
+  try {
+    return window.localStorage.getItem(LAST_MEMBER_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveMemberName(name: string): void {
+  try {
+    window.localStorage.setItem(LAST_MEMBER_STORAGE_KEY, name);
+  } catch {
+    // Ignora falhas de storage em modo privado/restrito
+  }
+}
+
+function clearSavedMemberName(): void {
+  try {
+    window.localStorage.removeItem(LAST_MEMBER_STORAGE_KEY);
+  } catch {
+    // Ignora falhas de storage
+  }
+}
 
 interface AuthGateProps {
   needsSetup: boolean;
@@ -33,6 +59,7 @@ function InitialSetupForm({ onDone }: { onDone: (user: User) => void }) {
         method: "POST",
         body: JSON.stringify({ adminName, pin, petName, breed, birthDate }),
       });
+      saveMemberName(res.user.name);
       onDone(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível concluir a configuração.");
@@ -65,9 +92,10 @@ function InitialSetupForm({ onDone }: { onDone: (user: User) => void }) {
               id="setup-admin"
               type="text"
               required
+              autoComplete="username"
               value={adminName}
               onChange={(e) => setAdminName(e.target.value)}
-              placeholder="Ex.: Matheus"
+              placeholder="Digite seu nome"
               className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/60"
             />
           </div>
@@ -135,7 +163,7 @@ function InitialSetupForm({ onDone }: { onDone: (user: User) => void }) {
           </div>
 
           {error && (
-            <div className="rounded-xl bg-danger-soft border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
+            <div role="alert" className="rounded-xl bg-danger-soft border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
               {error}
             </div>
           )}
@@ -155,36 +183,24 @@ function InitialSetupForm({ onDone }: { onDone: (user: User) => void }) {
 }
 
 function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
-  const [members, setMembers] = useState<User[]>([]);
-  const [loadingMembers, setLoadingMembers] = useState(true);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [memberName, setMemberName] = useState(() => readSavedMemberName());
+  const [hasRememberedName, setHasRememberedName] = useState(() => Boolean(readSavedMemberName()));
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    apiFetch<{ members: User[] }>("/api/auth/members")
-      .then((res) => {
-        setMembers(res.members);
-        if (res.members.length === 1) {
-          setSelectedId(res.members[0].id);
-        }
-      })
-      .catch(() => setError("Não foi possível carregar os membros da família."))
-      .finally(() => setLoadingMembers(false));
-  }, []);
-
-  async function submitLogin(userId: number, currentPin: string) {
+  async function submitLogin(rawName: string, currentPin: string) {
     setError("");
     setSubmitting(true);
     try {
       const res = await apiFetch<{ user: User }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ userId, pin: currentPin }),
+        body: JSON.stringify({ name: rawName.trim(), pin: currentPin }),
       });
+      saveMemberName(res.user.name);
       onDone(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PIN inválido.");
+      setError(err instanceof Error ? err.message : "Nome ou PIN incorretos.");
       setPin("");
     } finally {
       setSubmitting(false);
@@ -202,18 +218,28 @@ function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
     setPin((prev) => prev.slice(0, -1));
   }
 
+  function handleSwitchMember() {
+    clearSavedMemberName();
+    setHasRememberedName(false);
+    setMemberName("");
+    setPin("");
+    setError("");
+  }
+
   function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedId) {
-      setError("Selecione quem está acessando.");
+    if (!memberName.trim()) {
+      setError("Informe seu nome para entrar.");
       return;
     }
     if (pin.length < 4) {
       setError("Digite seu PIN (4 a 6 dígitos).");
       return;
     }
-    void submitLogin(selectedId, pin);
+    void submitLogin(memberName, pin);
   }
+
+  const trimmedName = memberName.trim();
 
   return (
     <div className="min-h-screen bg-canvas flex items-center justify-center px-4 py-8">
@@ -226,47 +252,56 @@ function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
           />
           <div>
             <h1 className="text-xl font-bold text-ink leading-tight">Diário da Maya</h1>
-            <p className="text-sm text-ink-muted">Selecione seu nome e digite o PIN</p>
+            <p className="text-sm text-ink-muted">Informe seu nome e digite o PIN</p>
           </div>
         </div>
 
+        <section
+          aria-label="Acesso familiar"
+          className="mb-5 rounded-xl border border-border bg-surface-muted/60 px-3.5 py-3 space-y-0.5"
+        >
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-ink">
+            Acesso familiar
+          </h2>
+          <p className="text-xs text-ink-muted leading-relaxed">
+            Cada pessoa deve selecionar ou informar o próprio nome e usar seu PIN pessoal para acessar o diário.
+          </p>
+        </section>
+
         <form onSubmit={handleFormSubmit} className="space-y-5">
           <div>
-            <span className="block text-xs font-semibold uppercase tracking-wide text-ink-muted mb-2">
-              Familiar
-            </span>
-            {loadingMembers ? (
-              <div className="grid grid-cols-2 gap-2">
-                <div className="h-11 rounded-xl bg-surface-muted animate-pulse" />
-                <div className="h-11 rounded-xl bg-surface-muted animate-pulse" />
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                {members.map((m) => {
-                  const active = selectedId === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedId(m.id);
-                        setError("");
-                      }}
-                      className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left text-sm font-medium transition-colors cursor-pointer ${
-                        active
-                          ? "bg-primary-soft border-primary text-primary"
-                          : "bg-surface border-border text-ink hover:bg-surface-muted"
-                      }`}
-                    >
-                      <span className="truncate">{m.name}</span>
-                      {m.role === "admin" && (
-                        <ShieldCheck className="w-4 h-4 shrink-0 opacity-80" aria-label="Administrador" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label
+                htmlFor="member-name-input"
+                className="block text-xs font-semibold uppercase tracking-wide text-ink-muted"
+              >
+                Familiar
+              </label>
+              {hasRememberedName && (
+                <button
+                  type="button"
+                  onClick={handleSwitchMember}
+                  className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                >
+                  Trocar nome
+                </button>
+              )}
+            </div>
+            <input
+              id="member-name-input"
+              type="text"
+              autoComplete="username"
+              autoCapitalize="words"
+              autoCorrect="off"
+              maxLength={60}
+              value={memberName}
+              onChange={(e) => {
+                setError("");
+                setMemberName(e.target.value);
+              }}
+              placeholder="Digite seu nome cadastrado"
+              className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm font-medium text-ink placeholder:text-ink-muted/60"
+            />
           </div>
 
           <div>
@@ -277,6 +312,7 @@ function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
               id="pin-input"
               type="password"
               inputMode="numeric"
+              autoComplete="current-password"
               maxLength={6}
               value={pin}
               onChange={(e) => {
@@ -325,14 +361,14 @@ function PinLoginScreen({ onDone }: { onDone: (user: User) => void }) {
           </div>
 
           {error && (
-            <div className="rounded-xl bg-danger-soft border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
+            <div role="alert" className="rounded-xl bg-danger-soft border border-danger/25 px-3.5 py-2.5 text-sm text-danger">
               {error}
             </div>
           )}
 
           <button
             type="submit"
-            disabled={submitting || !selectedId || pin.length < 4}
+            disabled={submitting || !trimmedName || pin.length < 4}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-50 text-white font-semibold py-3 px-4 text-sm transition-colors cursor-pointer"
           >
             {submitting ? "Entrando..." : "Entrar"}

@@ -19,6 +19,7 @@ interface PrescriptionScannerProps {
 export function PrescriptionScanner({ onSaved, onError }: PrescriptionScannerProps) {
   const [scanning, setScanning] = useState(false);
   const [drafts, setDrafts] = useState<ScannedMedDraft[] | null>(null);
+  const [batchId, setBatchId] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -30,6 +31,7 @@ export function PrescriptionScanner({ onSaved, onError }: PrescriptionScannerPro
     onError("");
     setScanning(true);
     setDrafts(null);
+    setBatchId("");
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -50,6 +52,11 @@ export function PrescriptionScanner({ onSaved, onError }: PrescriptionScannerPro
         onError("Nenhum medicamento legível foi encontrado nessa imagem/PDF. Tente uma foto mais nítida ou adicione manualmente.");
         return;
       }
+      const generatedId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      setBatchId(generatedId);
       setDrafts(meds.map((m) => ({ ...m, checked: true })));
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erro ao analisar receita.");
@@ -70,21 +77,26 @@ export function PrescriptionScanner({ onSaved, onError }: PrescriptionScannerPro
     setSaving(true);
     try {
       const today = toLocalDateInput();
-      for (const item of selected) {
-        await apiFetch("/api/medications", {
+      const res = await apiFetch<{ ok: boolean; count: number; duplicated?: boolean }>(
+        "/api/medications/batch",
+        {
           method: "POST",
           body: JSON.stringify({
-            name: item.name.trim(),
-            dosage: item.dosage.trim() || "Conforme receita",
-            schedule_text: item.schedule_text.trim(),
-            notes: item.notes.trim(),
-            started_at: today,
-            reason: "Importado via leitura de receita (IA)",
+            batchId: batchId || `batch-${Date.now()}`,
+            medications: selected.map((item) => ({
+              name: item.name.trim(),
+              dosage: item.dosage.trim() || "Conforme receita",
+              schedule_text: item.schedule_text.trim(),
+              notes: item.notes.trim(),
+              started_at: today,
+              reason: "Importado via leitura de receita (IA)",
+            })),
           }),
-        });
-      }
+        }
+      );
       setDrafts(null);
-      await onSaved(selected.length);
+      setBatchId("");
+      await onSaved(res.count);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erro ao salvar medicamentos.");
     } finally {

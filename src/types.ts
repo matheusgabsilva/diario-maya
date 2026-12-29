@@ -113,10 +113,17 @@ export interface DashboardData {
   };
 }
 
+export interface PaginationInfo {
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
 export interface ReportData {
   generatedAt: string;
   period: { from: string | null; to: string | null };
   profile: PetProfile;
+  latestWeight?: WeightLog | null;
   activeMedications: Medication[];
   summary: {
     totalSeizures: number;
@@ -132,4 +139,10 @@ export interface ReportData {
   medicationChanges: MedicationChange[];
   weights: WeightLog[];
   exams: ExamRecord[];
+  limits?: {
+    seizures: { limit: number; truncated: boolean };
+    medicationChanges: { limit: number; truncated: boolean };
+    weights: { limit: number; truncated: boolean };
+    exams: { limit: number; truncated: boolean };
+  };
 }

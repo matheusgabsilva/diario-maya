@@ -1,13 +1,19 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/auth.ts";
-import { clearSessionCookie, resolveSessionUser, setSessionCookie } from "../lib/auth.ts";
-import { hashPin, verifyPin } from "../lib/crypto.ts";
+import { clearSessionCookie, requireAuth, resolveSessionUser, setSessionCookie } from "../lib/auth.ts";
+import { hashPin, normalizeMemberName, verifyDummyPin, verifyPin } from "../lib/crypto.ts";
+import {
+  buildLoginRateLimitRules,
+  checkRateLimit,
+  clearLoginRateLimitOnSuccess,
+  recordRateLimitFailure,
+} from "../lib/rateLimit.ts";
 import { loginSchema, setupSchema } from "../lib/validation.ts";
 
 export const authRoutes = new Hono<AppEnv>();
 
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_SECONDS = 15 * 60;
+const GENERIC_AUTH_ERROR = "Nome ou PIN incorretos.";
+const GENERIC_LOCK_ERROR = "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
 
 function getClientIp(req: { header: (name: string) => string | undefined }): string {
   return (req.header("cf-connecting-ip") ?? "unknown").slice(0, 64);
@@ -20,7 +26,7 @@ authRoutes.get("/status", async (c) => {
   return c.json({ needsSetup, user });
 });
 
-authRoutes.get("/members", async (c) => {
+authRoutes.get("/members", requireAuth, async (c) => {
   const { results } = await c.env.DB.prepare(
     "SELECT id, name, role FROM users WHERE active = 1 ORDER BY role ASC, name ASC"
   ).all<{ id: number; name: string; role: "admin" | "family" }>();
@@ -66,76 +72,58 @@ authRoutes.post("/setup", async (c) => {
 authRoutes.post("/login", async (c) => {
   const parsed = loginSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
-    return c.json({ error: parsed.error.issues[0]?.message ?? "Informe membro e PIN válido." }, 400);
+    return c.json({ error: GENERIC_AUTH_ERROR }, 400);
+  }
+
+  const normalizedInputName = normalizeMemberName(parsed.data.name);
+  if (!normalizedInputName) {
+    return c.json({ error: GENERIC_AUTH_ERROR }, 400);
   }
 
   const clientIp = getClientIp(c.req);
   const nowSec = Math.floor(Date.now() / 1000);
+  const rules = await buildLoginRateLimitRules(normalizedInputName, clientIp);
 
-  const attempt = await c.env.DB.prepare(
-    "SELECT failed_count, locked_until FROM login_attempts WHERE user_id = ? AND client_ip = ?"
-  )
-    .bind(parsed.data.userId, clientIp)
-    .first<{ failed_count: number; locked_until: number | null }>();
-
-  if (attempt?.locked_until && attempt.locked_until > nowSec) {
-    const minutesLeft = Math.max(1, Math.ceil((attempt.locked_until - nowSec) / 60));
-    console.log(JSON.stringify({ event: "login_locked", userId: parsed.data.userId }));
-    return c.json(
-      { error: `Muitas tentativas incorretas. Aguarde ${minutesLeft} minuto(s) para tentar novamente.` },
-      429
-    );
+  const limitState = await checkRateLimit(c.env.DB, rules, nowSec);
+  if (limitState.blocked) {
+    c.header("Retry-After", String(limitState.retryAfterSec));
+    console.log(JSON.stringify({ event: "login_rate_limited" }));
+    return c.json({ error: GENERIC_LOCK_ERROR }, 429);
   }
 
-  const user = await c.env.DB.prepare(
-    "SELECT id, name, role, pin_hash, pin_salt, active FROM users WHERE id = ?"
-  )
-    .bind(parsed.data.userId)
-    .first<{
-      id: number;
-      name: string;
-      role: "admin" | "family";
-      pin_hash: string;
-      pin_salt: string;
-      active: number;
-    }>();
+  // Comparação em JS com normalização Unicode/pt-BR (LOWER() do SQLite é apenas ASCII)
+  const { results: activeUsers } = await c.env.DB.prepare(
+    "SELECT id, name, role, pin_hash, pin_salt FROM users WHERE active = 1"
+  ).all<{
+    id: number;
+    name: string;
+    role: "admin" | "family";
+    pin_hash: string;
+    pin_salt: string;
+  }>();
 
-  if (!user || user.active !== 1) {
-    return c.json({ error: "Usuário não encontrado ou inativo." }, 401);
+  const matches = activeUsers.filter((u) => normalizeMemberName(u.name) === normalizedInputName);
+  const user = matches.length === 1 ? matches[0] : null;
+
+  let valid = false;
+  if (user) {
+    valid = await verifyPin(parsed.data.pin, user.pin_hash, user.pin_salt);
+  } else {
+    // Executa PBKDF2 fictício para reduzir diferença de tempo entre conta existente e inexistente
+    await verifyDummyPin(parsed.data.pin);
   }
 
-  const valid = await verifyPin(parsed.data.pin, user.pin_hash, user.pin_salt);
-  if (!valid) {
-    const prevCount = attempt?.locked_until && attempt.locked_until <= nowSec ? 0 : (attempt?.failed_count ?? 0);
-    const nextCount = prevCount + 1;
-    const lockedUntil = nextCount >= MAX_FAILED_ATTEMPTS ? nowSec + LOCKOUT_SECONDS : null;
-
-    await c.env.DB.prepare(
-      `INSERT INTO login_attempts (user_id, client_ip, failed_count, locked_until, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, client_ip) DO UPDATE SET
-         failed_count = excluded.failed_count,
-         locked_until = excluded.locked_until,
-         updated_at = excluded.updated_at`
-    )
-      .bind(user.id, clientIp, nextCount, lockedUntil, nowSec)
-      .run();
-
-    console.log(JSON.stringify({ event: "login_failed", userId: user.id, attempt: nextCount }));
-    if (lockedUntil) {
-      return c.json(
-        { error: "Muitas tentativas incorretas. Acesso bloqueado por 15 minutos." },
-        429
-      );
+  if (!user || !valid) {
+    const retryAfterSec = await recordRateLimitFailure(c.env.DB, rules, nowSec);
+    console.log(JSON.stringify({ event: "login_failed" }));
+    if (retryAfterSec > 0) {
+      c.header("Retry-After", String(retryAfterSec));
+      return c.json({ error: GENERIC_LOCK_ERROR }, 429);
     }
-    const remaining = MAX_FAILED_ATTEMPTS - nextCount;
-    return c.json({ error: `PIN incorreto. Restam ${remaining} tentativa(s).` }, 401);
+    return c.json({ error: GENERIC_AUTH_ERROR }, 401);
   }
 
-  await c.env.DB.prepare("DELETE FROM login_attempts WHERE user_id = ? AND client_ip = ?")
-    .bind(user.id, clientIp)
-    .run();
-
+  await clearLoginRateLimitOnSuccess(c.env.DB, rules);
   const sessionUser = { id: user.id, name: user.name, role: user.role };
   await setSessionCookie(c, sessionUser);
   console.log(JSON.stringify({ event: "login_success", userId: user.id }));

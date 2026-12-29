@@ -30,6 +30,10 @@ Aplicação web *mobile-first* para acompanhamento clínico de crises convulsiva
    npm run dev
    ```
 
+## Migrações no D1
+
+Sempre que houver uma nova migração em `migrations/` (`0001_init.sql`, `0002_login_attempts.sql`, `0003_auth_rate_limits.sql`, `0004_medication_import_batches.sql`), aplique localmente com `npm run db:migrate:local` e, antes de publicar em produção, aplique remotamente com `npm run db:migrate:remote`.
+
 ## Deploy na Cloudflare
 
 1. Autentique no CLI (`npx cf auth login`). O banco `diario-maya-db` (`195daa15-61a7-4ca1-8b42-a3c3237c2ca1`) e o domínio `maya.matheusgabsilva.digital` já estão configurados em `cloudflare.config.ts`.

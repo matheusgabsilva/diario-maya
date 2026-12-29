@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/auth.ts";
 import { requireAdmin, requireAuth } from "../lib/auth.ts";
-import { hashPin } from "../lib/crypto.ts";
+import { hashPin, normalizeMemberName } from "../lib/crypto.ts";
 import {
   createUserSchema,
   profileUpdateSchema,
@@ -56,6 +56,12 @@ adminRoutes.post("/users", async (c) => {
     return c.json({ error: parsed.error.issues[0]?.message ?? "Dados inválidos." }, 400);
   }
   const d = parsed.data;
+  const norm = normalizeMemberName(d.name);
+  const { results: existingUsers } = await c.env.DB.prepare("SELECT name FROM users").all<{ name: string }>();
+  if (existingUsers.some((u) => normalizeMemberName(u.name) === norm)) {
+    return c.json({ error: "Já existe um familiar cadastrado com esse nome." }, 409);
+  }
+
   const { hashHex, saltHex } = await hashPin(d.pin);
 
   const created = await c.env.DB.prepare(
@@ -83,14 +89,27 @@ adminRoutes.put("/users/:id", async (c) => {
   }
   const d = parsed.data;
 
-  // Evita remover o próprio admin ou desativar o último admin ativo
+  const nextName = d.name ?? existing.name;
+  const nextNorm = normalizeMemberName(nextName);
+  const { results: otherUsers } = await c.env.DB.prepare("SELECT id, name, role, active FROM users WHERE id != ?")
+    .bind(id)
+    .all<{ id: number; name: string; role: "admin" | "family"; active: number }>();
+  if (otherUsers.some((u) => normalizeMemberName(u.name) === nextNorm)) {
+    return c.json({ error: "Já existe outro familiar cadastrado com esse nome." }, 409);
+  }
+
+  // Evita remover o próprio admin ou desativar/rebaixar o último admin ativo
   const nextRole = d.role ?? existing.role;
   const nextActive = d.active !== undefined ? (d.active ? 1 : 0) : existing.active;
   if (existing.id === currentUser.id && (nextRole !== "admin" || nextActive !== 1)) {
     return c.json({ error: "Você não pode remover seu próprio acesso de administrador." }, 400);
   }
-
-  const nextName = d.name ?? existing.name;
+  if (existing.role === "admin" && existing.active === 1 && (nextRole !== "admin" || nextActive !== 1)) {
+    const remainingAdmins = otherUsers.filter((u) => u.role === "admin" && u.active === 1).length;
+    if (remainingAdmins === 0) {
+      return c.json({ error: "É necessário manter ao menos um administrador ativo." }, 400);
+    }
+  }
   if (d.pin) {
     const { hashHex, saltHex } = await hashPin(d.pin);
     await c.env.DB.prepare(
