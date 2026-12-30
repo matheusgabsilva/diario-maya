@@ -1,5 +1,5 @@
 {
-  "name": "Backup Diário da Maya (Google Drive - Full Semanal + Incremental Diário + 7d)",
+  "name": "Backup Diário da Maya (Google Drive + Alerta Telegram)",
   "nodes": [
     {
       "parameters": {
@@ -38,7 +38,8 @@
       "name": "Baixar Snapshot Diário da Maya",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 300]
+      "position": [460, 300],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -65,7 +66,8 @@
       "name": "Listar Pasta no Google Drive",
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
-      "position": [700, 300]
+      "position": [700, 260],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -75,7 +77,7 @@
       "name": "Localizar _last_snapshot.json",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [940, 300]
+      "position": [940, 260]
     },
     {
       "parameters": {
@@ -105,7 +107,7 @@
       "name": "Existe Snapshot Anterior?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [1160, 300]
+      "position": [1160, 260]
     },
     {
       "parameters": {
@@ -121,17 +123,18 @@
       "name": "Baixar _last_snapshot.json",
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
-      "position": [1400, 200]
+      "position": [1400, 160],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
-        "jsCode": "const TABLES = [\n  'pet_profile',\n  'users',\n  'medications',\n  'medication_changes',\n  'weight_logs',\n  'seizures',\n  'exams_appointments',\n  'vet_share_links',\n];\nconst RETENTION_DAYS = 7;\nconst FOLDER_URL = 'https://drive.google.com/drive/folders/1p8esPN9YzLcql_pWHAmVX_0WVlo8FZQp';\n\nconst current = $('Baixar Snapshot Diário da Maya').first().json;\nconst stateMeta = $('Localizar _last_snapshot.json').first().json;\nconst existingFiles = stateMeta.existingFiles || [];\n\nlet previousState = null;\nconst incoming = $input.first();\nif (incoming && incoming.binary && incoming.binary.data) {\n  const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n  previousState = JSON.parse(buf.toString('utf8'));\n}\n\nconst todayBrt = current.backupDateBrt || new Date().toISOString().slice(0, 10);\n\nfunction daysBetween(ymdA, ymdB) {\n  const a = Date.parse(`${ymdA}T00:00:00Z`);\n  const b = Date.parse(`${ymdB}T00:00:00Z`);\n  if (Number.isNaN(a) || Number.isNaN(b)) return 999;\n  return Math.floor((b - a) / (24 * 60 * 60 * 1000));\n}\n\nfunction stableRowKey(row) {\n  const keys = Object.keys(row).sort();\n  const out = {};\n  for (const k of keys) out[k] = row[k];\n  return JSON.stringify(out);\n}\n\nconst lastFullExistsInDrive = Boolean(\n  previousState &&\n  previousState.lastFullFileName &&\n  existingFiles.some((f) => f.name === previousState.lastFullFileName)\n);\n\nconst daysSinceFull = previousState && previousState.lastFullDateBrt\n  ? daysBetween(previousState.lastFullDateBrt, todayBrt)\n  : 999;\n\nconst shouldDoFull = !previousState || !lastFullExistsInDrive || daysSinceFull >= RETENTION_DAYS;\n\nlet backupPayload;\nlet backupFileName;\nlet backupType;\nlet totalChanges = 0;\nlet activeFullDateBrt;\nlet activeFullFileName;\n\nif (shouldDoFull) {\n  backupType = 'full';\n  backupFileName = `backup-maya-${todayBrt}-full.json`;\n  backupPayload = current;\n  activeFullDateBrt = todayBrt;\n  activeFullFileName = backupFileName;\n} else {\n  backupType = 'incremental';\n  backupFileName = `backup-maya-${todayBrt}-incremental.json`;\n  activeFullDateBrt = previousState.lastFullDateBrt;\n  activeFullFileName = previousState.lastFullFileName;\n\n  const changes = {};\n  for (const table of TABLES) {\n    const prevRows = (previousState.tables && previousState.tables[table]) || [];\n    const currRows = (current.tables && current.tables[table]) || [];\n    const prevMap = new Map(prevRows.map((r) => [Number(r.id), r]));\n    const currMap = new Map(currRows.map((r) => [Number(r.id), r]));\n\n    const added = [];\n    const updated = [];\n    const deletedIds = [];\n\n    for (const [id, row] of currMap.entries()) {\n      const prev = prevMap.get(id);\n      if (!prev) added.push(row);\n      else if (stableRowKey(prev) !== stableRowKey(row)) updated.push(row);\n    }\n    for (const id of prevMap.keys()) {\n      if (!currMap.has(id)) deletedIds.push(id);\n    }\n    deletedIds.sort((a, b) => a - b);\n    totalChanges += added.length + updated.length + deletedIds.length;\n    changes[table] = { added, updated, deletedIds };\n  }\n\n  backupPayload = {\n    backupType: 'incremental',\n    schemaVersion: 1,\n    backupDateBrt: todayBrt,\n    exportedAt: current.exportedAt,\n    exportedAtBrt: current.exportedAtBrt,\n    baseFullFileName: activeFullFileName,\n    previousBackupAt: previousState.lastBackupAt || '',\n    totalChanges,\n    changes,\n  };\n}\n\nconst nextSnapshotState = {\n  schemaVersion: 1,\n  lastFullDateBrt: activeFullDateBrt,\n  lastFullFileName: activeFullFileName,\n  lastBackupDateBrt: todayBrt,\n  lastBackupAt: current.exportedAt,\n  retentionDays: RETENTION_DAYS,\n  includesPinHashes: true,\n  database: current.database || { name: 'diario-maya-db' },\n  tables: current.tables,\n};\n\n// Retenção de 7 dias preservando sempre a base FULL ativa\nconst filesToTrash = existingFiles.filter((f) => {\n  if (!f || !f.name) return false;\n  if (f.name === '_last_snapshot.json') return false;\n  if (f.name === activeFullFileName || f.name === backupFileName) return false;\n  const match = /^backup-maya-(\\d{4}-\\d{2}-\\d{2})-(full|incremental)\\.json$/.exec(f.name);\n  if (!match) return false;\n  const fileDate = match[1];\n  return daysBetween(fileDate, todayBrt) >= RETENTION_DAYS;\n});\n\nconst counts = current.counts || {};\nconst summaryLines = [\n  `✅ Backup Diário da Maya (${backupType.toUpperCase()})`,\n  `📅 Data: ${current.exportedAtBrt || todayBrt}`,\n  `📄 Arquivo: ${backupFileName}`,\n  backupType === 'incremental'\n    ? `🔄 Alterações desde o último backup: ${totalChanges} registro(s)`\n    : `📦 Snapshot completo (PINs criptografados incluídos)`,\n  `📊 Totais atuais: ${counts.seizures ?? 0} crise(s) | ${counts.medications ?? 0} medicação(ões) | ${counts.weight_logs ?? 0} peso(s) | ${counts.exams_appointments ?? 0} exame(s)`,\n  `🧹 Retenção (7 dias): ${filesToTrash.length} arquivo(s) antigo(s) enviado(s) à lixeira`,\n  `📁 Google Drive: ${FOLDER_URL}`,\n];\n\nconst backupBinary = await this.helpers.prepareBinaryData(\n  Buffer.from(JSON.stringify(backupPayload, null, 2), 'utf8'),\n  backupFileName,\n  'application/json'\n);\nconst stateBinary = await this.helpers.prepareBinaryData(\n  Buffer.from(JSON.stringify(nextSnapshotState, null, 2), 'utf8'),\n  '_last_snapshot.json',\n  'application/json'\n);\n\nreturn [{\n  json: {\n    backupType,\n    backupFileName,\n    totalChanges,\n    snapshotFileId: stateMeta.snapshotFileId,\n    hasSnapshot: stateMeta.hasSnapshot,\n    filesToTrash,\n    deletedCount: filesToTrash.length,\n    folderUrl: FOLDER_URL,\n    summaryText: summaryLines.join('\\n'),\n  },\n  binary: {\n    backupFile: backupBinary,\n    stateFile: stateBinary,\n  },\n}];"
+        "jsCode": "const TABLES = [\n  'pet_profile',\n  'users',\n  'medications',\n  'medication_changes',\n  'weight_logs',\n  'seizures',\n  'exams_appointments',\n  'vet_share_links',\n];\nconst RETENTION_DAYS = 7;\nconst FOLDER_URL = 'https://drive.google.com/drive/folders/1p8esPN9YzLcql_pWHAmVX_0WVlo8FZQp';\n\nconst current = $('Baixar Snapshot Diário da Maya').first().json;\nconst stateMeta = $('Localizar _last_snapshot.json').first().json;\nconst existingFiles = stateMeta.existingFiles || [];\n\nlet previousState = null;\nconst incoming = $input.first();\nif (incoming && incoming.binary && incoming.binary.data) {\n  const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n  previousState = JSON.parse(buf.toString('utf8'));\n}\n\nconst todayBrt = current.backupDateBrt || new Date().toISOString().slice(0, 10);\n\nfunction daysBetween(ymdA, ymdB) {\n  const a = Date.parse(`${ymdA}T00:00:00Z`);\n  const b = Date.parse(`${ymdB}T00:00:00Z`);\n  if (Number.isNaN(a) || Number.isNaN(b)) return 999;\n  return Math.floor((b - a) / (24 * 60 * 60 * 1000));\n}\n\nfunction stableRowKey(row) {\n  const keys = Object.keys(row).sort();\n  const out = {};\n  for (const k of keys) out[k] = row[k];\n  return JSON.stringify(out);\n}\n\nconst lastFullExistsInDrive = Boolean(\n  previousState &&\n  previousState.lastFullFileName &&\n  existingFiles.some((f) => f.name === previousState.lastFullFileName)\n);\n\nconst daysSinceFull = previousState && previousState.lastFullDateBrt\n  ? daysBetween(previousState.lastFullDateBrt, todayBrt)\n  : 999;\n\nconst shouldDoFull = !previousState || !lastFullExistsInDrive || daysSinceFull >= RETENTION_DAYS;\n\nlet backupPayload;\nlet backupFileName;\nlet backupType;\nlet totalChanges = 0;\nlet activeFullDateBrt;\nlet activeFullFileName;\n\nif (shouldDoFull) {\n  backupType = 'full';\n  backupFileName = `backup-maya-${todayBrt}-full.json`;\n  backupPayload = current;\n  activeFullDateBrt = todayBrt;\n  activeFullFileName = backupFileName;\n} else {\n  backupType = 'incremental';\n  backupFileName = `backup-maya-${todayBrt}-incremental.json`;\n  activeFullDateBrt = previousState.lastFullDateBrt;\n  activeFullFileName = previousState.lastFullFileName;\n\n  const changes = {};\n  for (const table of TABLES) {\n    const prevRows = (previousState.tables && previousState.tables[table]) || [];\n    const currRows = (current.tables && current.tables[table]) || [];\n    const prevMap = new Map(prevRows.map((r) => [Number(r.id), r]));\n    const currMap = new Map(currRows.map((r) => [Number(r.id), r]));\n\n    const added = [];\n    const updated = [];\n    const deletedIds = [];\n\n    for (const [id, row] of currMap.entries()) {\n      const prev = prevMap.get(id);\n      if (!prev) added.push(row);\n      else if (stableRowKey(prev) !== stableRowKey(row)) updated.push(row);\n    }\n    for (const id of prevMap.keys()) {\n      if (!currMap.has(id)) deletedIds.push(id);\n    }\n    deletedIds.sort((a, b) => a - b);\n    totalChanges += added.length + updated.length + deletedIds.length;\n    changes[table] = { added, updated, deletedIds };\n  }\n\n  backupPayload = {\n    backupType: 'incremental',\n    schemaVersion: 1,\n    backupDateBrt: todayBrt,\n    exportedAt: current.exportedAt,\n    exportedAtBrt: current.exportedAtBrt,\n    baseFullFileName: activeFullFileName,\n    previousBackupAt: previousState.lastBackupAt || '',\n    totalChanges,\n    changes,\n  };\n}\n\nconst nextSnapshotState = {\n  schemaVersion: 1,\n  lastFullDateBrt: activeFullDateBrt,\n  lastFullFileName: activeFullFileName,\n  lastBackupDateBrt: todayBrt,\n  lastBackupAt: current.exportedAt,\n  retentionDays: RETENTION_DAYS,\n  includesPinHashes: true,\n  database: current.database || { name: 'diario-maya-db' },\n  tables: current.tables,\n};\n\nconst filesToTrash = existingFiles.filter((f) => {\n  if (!f || !f.name) return false;\n  if (f.name === '_last_snapshot.json') return false;\n  if (f.name === activeFullFileName || f.name === backupFileName) return false;\n  const match = /^backup-maya-(\\d{4}-\\d{2}-\\d{2})-(full|incremental)\\.json$/.exec(f.name);\n  if (!match) return false;\n  const fileDate = match[1];\n  return daysBetween(fileDate, todayBrt) >= RETENTION_DAYS;\n});\n\nconst counts = current.counts || {};\nconst summaryLines = [\n  `✅ Backup Diário da Maya (${backupType.toUpperCase()})`,\n  `📅 Data: ${current.exportedAtBrt || todayBrt} (BRT)`,\n  `📄 Arquivo: ${backupFileName}`,\n  backupType === 'incremental'\n    ? `🔄 Alterações: ${totalChanges} registro(s) desde o último backup`\n    : `📦 Backup completo (com PINs criptografados)`,\n  `📊 Totais: ${counts.seizures ?? 0} crise(s) | ${counts.medications ?? 0} medicação(ões) | ${counts.weight_logs ?? 0} peso(s) | ${counts.exams_appointments ?? 0} exame(s)`,\n  `🧹 Retenção (7d): ${filesToTrash.length} arquivo(s) antigo(s) removido(s)`,\n  `📁 Drive: ${FOLDER_URL}`,\n];\n\nconst backupBinary = await this.helpers.prepareBinaryData(\n  Buffer.from(JSON.stringify(backupPayload, null, 2), 'utf8'),\n  backupFileName,\n  'application/json'\n);\nconst stateBinary = await this.helpers.prepareBinaryData(\n  Buffer.from(JSON.stringify(nextSnapshotState, null, 2), 'utf8'),\n  '_last_snapshot.json',\n  'application/json'\n);\n\nreturn [{\n  json: {\n    backupType,\n    backupFileName,\n    totalChanges,\n    snapshotFileId: stateMeta.snapshotFileId,\n    hasSnapshot: stateMeta.hasSnapshot,\n    filesToTrash,\n    deletedCount: filesToTrash.length,\n    folderUrl: FOLDER_URL,\n    summaryText: summaryLines.join('\\n'),\n  },\n  binary: {\n    backupFile: backupBinary,\n    stateFile: stateBinary,\n  },\n}];"
       },
       "id": "maya-bkp-compute",
       "name": "Montar Backup (FULL ou Incremental)",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1660, 300]
+      "position": [1660, 260]
     },
     {
       "parameters": {
@@ -153,7 +156,8 @@
       "name": "Upload Backup do Dia",
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
-      "position": [1900, 300]
+      "position": [1900, 260],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -163,7 +167,7 @@
       "name": "Preparar Atualização de Estado",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2120, 300]
+      "position": [2120, 260]
     },
     {
       "parameters": {
@@ -193,7 +197,7 @@
       "name": "Atualizar ou Criar _last_snapshot?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [2340, 300]
+      "position": [2340, 260]
     },
     {
       "parameters": {
@@ -211,7 +215,8 @@
       "name": "Atualizar _last_snapshot.json",
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
-      "position": [2580, 200]
+      "position": [2580, 160],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -233,7 +238,8 @@
       "name": "Criar _last_snapshot.json",
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
-      "position": [2580, 400]
+      "position": [2580, 360],
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -243,7 +249,7 @@
       "name": "Listar Backups > 7 Dias",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2840, 200]
+      "position": [2840, 160]
     },
     {
       "parameters": {
@@ -261,17 +267,55 @@
       "name": "Enviar Antigos para Lixeira",
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
-      "position": [3060, 200]
+      "position": [3060, 160]
     },
     {
       "parameters": {
-        "jsCode": "const c = $('Montar Backup (FULL ou Incremental)').first().json;\nreturn [{\n  json: {\n    status: 'ok',\n    backupType: c.backupType,\n    backupFileName: c.backupFileName,\n    totalChanges: c.totalChanges,\n    deletedCount: c.deletedCount,\n    folderUrl: c.folderUrl,\n    summaryText: c.summaryText,\n  },\n}];"
+        "jsCode": "const c = $('Montar Backup (FULL ou Incremental)').first().json;\nreturn [{ json: { summaryText: c.summaryText } }];"
       },
-      "id": "maya-bkp-summary",
-      "name": "Resumo Pronto (Ligue sua Notificação Aqui)",
+      "id": "maya-bkp-prep-ok-msg",
+      "name": "Formatar Alerta de Sucesso",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [2840, 420]
+      "position": [2840, 360]
+    },
+    {
+      "parameters": {
+        "chatId": "-5276418753",
+        "text": "={{ $json.summaryText }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "maya-bkp-tg-ok",
+      "name": "Notificar Sucesso (Telegram BKP)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [3080, 360]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first()?.json || {};\nconst msg = err.message || err.error?.message || err.description || JSON.stringify(err).slice(0, 300);\nconst nowBrt = new Intl.DateTimeFormat('pt-BR', {\n  timeZone: 'America/Sao_Paulo',\n  dateStyle: 'short',\n  timeStyle: 'medium',\n}).format(new Date());\nreturn [{\n  json: {\n    errorText: [\n      '❌ FALHA no Backup Diário da Maya',\n      `📅 Horário: ${nowBrt} (BRT)`,\n      `⚠️ Detalhe: ${msg}`,\n    ].join('\\n'),\n  },\n}];"
+      },
+      "id": "maya-bkp-prep-err-msg",
+      "name": "Formatar Alerta de Erro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2120, 560]
+    },
+    {
+      "parameters": {
+        "chatId": "-5276418753",
+        "text": "={{ $json.errorText }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "maya-bkp-tg-err",
+      "name": "Notificar Erro (Telegram BKP)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [2380, 560]
     }
   ],
   "connections": {
@@ -294,6 +338,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Formatar Alerta de Erro",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -302,6 +353,13 @@
         [
           {
             "node": "Localizar _last_snapshot.json",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Formatar Alerta de Erro",
             "type": "main",
             "index": 0
           }
@@ -345,6 +403,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Formatar Alerta de Erro",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -364,6 +429,13 @@
         [
           {
             "node": "Preparar Atualização de Estado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Formatar Alerta de Erro",
             "type": "main",
             "index": 0
           }
@@ -408,7 +480,14 @@
             "index": 0
           },
           {
-            "node": "Resumo Pronto (Ligue sua Notificação Aqui)",
+            "node": "Formatar Alerta de Sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Formatar Alerta de Erro",
             "type": "main",
             "index": 0
           }
@@ -424,7 +503,14 @@
             "index": 0
           },
           {
-            "node": "Resumo Pronto (Ligue sua Notificação Aqui)",
+            "node": "Formatar Alerta de Sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Formatar Alerta de Erro",
             "type": "main",
             "index": 0
           }
@@ -436,6 +522,28 @@
         [
           {
             "node": "Enviar Antigos para Lixeira",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Alerta de Sucesso": {
+      "main": [
+        [
+          {
+            "node": "Notificar Sucesso (Telegram BKP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Alerta de Erro": {
+      "main": [
+        [
+          {
+            "node": "Notificar Erro (Telegram BKP)",
             "type": "main",
             "index": 0
           }
