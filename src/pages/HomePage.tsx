@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   Activity,
 } from "lucide-react";
+import { ClusterBadge } from "../components/HelpTip.tsx";
 import { MedicationRemindersCard } from "../components/MedicationRemindersCard.tsx";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { SEIZURE_TYPE_LABELS, formatDateTime, phoneHref, safeExternalUrl, whatsappHref } from "../lib/format.ts";
@@ -337,11 +338,7 @@ export function HomePage({
                           &gt; 5 min
                         </span>
                       )}
-                      {s.alerts.cluster24h && (
-                        <span className="px-2 py-0.5 rounded-md bg-warning-soft text-warning text-xs font-semibold">
-                          Cluster 24h
-                        </span>
-                      )}
+                      {s.alerts.cluster24h && <ClusterBadge compact />}
                     </div>
                     {s.signs.length > 0 && (
                       <p className="text-xs text-ink-muted truncate">{s.signs.join(" · ")}</p>

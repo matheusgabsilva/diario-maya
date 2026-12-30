@@ -36,19 +36,30 @@ export function setNotificationsEnabled(enabled: boolean): void {
   }
 }
 
-export async function requestNotificationPermission(): Promise<"granted" | "denied" | "unsupported"> {
+export async function requestNotificationPermission(): Promise<
+  "granted" | "denied" | "dismissed" | "unsupported"
+> {
   if (typeof Notification === "undefined") return "unsupported";
   if (Notification.permission === "granted") {
     setNotificationsEnabled(true);
     return "granted";
   }
-  const result = await Notification.requestPermission();
-  if (result === "granted") {
-    setNotificationsEnabled(true);
-    return "granted";
+  if (Notification.permission === "denied") {
+    setNotificationsEnabled(false);
+    return "denied";
   }
-  setNotificationsEnabled(false);
-  return "denied";
+  try {
+    const result = await Notification.requestPermission();
+    if (result === "granted") {
+      setNotificationsEnabled(true);
+      return "granted";
+    }
+    setNotificationsEnabled(false);
+    return result === "default" ? "dismissed" : "denied";
+  } catch {
+    setNotificationsEnabled(false);
+    return "unsupported";
+  }
 }
 
 export async function showMedicationNotification(title: string, body: string): Promise<boolean> {

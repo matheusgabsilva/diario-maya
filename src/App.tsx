@@ -475,6 +475,7 @@ function AuthenticatedApp() {
       {seizureModalOpen && (
         <SeizureFormModal
           initial={editingSeizure}
+          rescueProtocol={dashboard?.profile.rescue_protocol}
           onClose={() => {
             setSeizureModalOpen(false);
             setEditingSeizure(null);

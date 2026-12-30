@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus, Search, Video, Pencil, Trash2, AlertTriangle } from "lucide-react";
+import { ClusterBadge } from "../components/HelpTip.tsx";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
 import { SEIZURE_TYPE_LABELS, formatDateTime, safeExternalUrl } from "../lib/format.ts";
@@ -249,11 +250,7 @@ export function HistoryPage({
                           Prolongada
                         </span>
                       )}
-                      {s.alerts.cluster24h && (
-                        <span className="px-2.5 py-0.5 rounded-lg bg-warning-soft text-warning text-xs font-semibold">
-                          Cluster 24h
-                        </span>
-                      )}
+                      {s.alerts.cluster24h && <ClusterBadge />}
                     </div>
                     <p className="text-xs text-ink-muted">
                       Registrado por <strong className="font-semibold text-ink">{s.recorded_by_name}</strong>

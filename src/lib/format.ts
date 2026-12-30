@@ -25,6 +25,15 @@ export const EXAM_KIND_LABELS: Record<ExamKind, string> = {
   outro: "Outro",
 };
 
+export const EXAM_KIND_DESCRIPTIONS: Record<ExamKind, string> = {
+  consulta: "Avaliação presencial ou retorno com o veterinário ou neurologista.",
+  exame_sangue: "Hemograma, perfil hepático/renal e exames laboratoriais gerais.",
+  dosagem_serica:
+    "Exame de sangue que mede o nível do anticonvulsivante (ex.: fenobarbital ou brometo) no organismo para avaliar se a dose está na faixa ideal.",
+  imagem: "Ressonância magnética, tomografia, ultrassom ou raio-X.",
+  outro: "Qualquer outro procedimento, parecer ou documento clínico.",
+};
+
 export const CHANGE_TYPE_LABELS: Record<MedicationChangeType, string> = {
   inicio: "Início",
   aumento: "Aumento de dose",
@@ -54,6 +63,22 @@ export const TRIGGER_OPTIONS = [
   "Calor excessivo",
   "Vômito antes",
   "Atraso na medicação",
+];
+
+export const POST_ICTAL_OPTIONS = [
+  "Desorientada",
+  "Muita sede / fome",
+  "Cansada / dormiu",
+  "Ofegante / agitada",
+  "Andando em círculos",
+  "Voltou ao normal rápido",
+];
+
+export const MEDICATION_REMINDER_PRESETS: Array<{ label: string; times: string[] }> = [
+  { label: "12/12h (08h e 20h)", times: ["08:00", "20:00"] },
+  { label: "12/12h (07h e 19h)", times: ["07:00", "19:00"] },
+  { label: "8/8h (08h, 16h, 00h)", times: ["08:00", "16:00", "00:00"] },
+  { label: "1x/dia (08:00)", times: ["08:00"] },
 ];
 
 export function toLocalDateTimeInput(date = new Date()): string {
@@ -102,6 +127,37 @@ export function whatsappHref(raw: string): string {
   if (!digits) return "#";
   const withCountry = digits.startsWith("55") ? digits : `55${digits}`;
   return `https://wa.me/${withCountry}`;
+}
+
+export function whatsappShareHref(message: string, rawPhone?: string): string {
+  const encoded = encodeURIComponent(message);
+  const digits = (rawPhone ?? "").replace(/\D/g, "");
+  if (!digits) {
+    return `https://wa.me/?text=${encoded}`;
+  }
+  const withCountry = digits.startsWith("55") ? digits : `55${digits}`;
+  return `https://wa.me/${withCountry}?text=${encoded}`;
+}
+
+export function hasPostIctalChip(currentText: string, chip: string): boolean {
+  const target = chip.trim().toLowerCase();
+  return currentText
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .includes(target);
+}
+
+export function togglePostIctalChip(currentText: string, chip: string): string {
+  const target = chip.trim().toLowerCase();
+  const parts = currentText
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const exists = parts.some((part) => part.toLowerCase() === target);
+  const next = exists
+    ? parts.filter((part) => part.toLowerCase() !== target)
+    : [...parts, chip.trim()];
+  return next.join(", ");
 }
 
 export function safeExternalUrl(raw: string): string | null {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Save, Plus, Download, UserPlus, KeyRound, ShieldCheck, Check } from "lucide-react";
+import { HelpPanel, HelpToggleButton, useHelpToggle } from "../components/HelpTip.tsx";
 import { AddMedicationForm, MedicationAdjustForm } from "../components/MedicationForms.tsx";
 import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
 import { apiFetch } from "../lib/api.ts";
@@ -46,6 +47,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
   const [newUser, setNewUser] = useState({ name: "", pin: "", role: "family" as UserRole });
   const [resetPinId, setResetPinId] = useState<number | null>(null);
   const [resetPinVal, setResetPinVal] = useState("");
+  const roleHelp = useHelpToggle();
 
   useEffect(() => {
     if (profile) {
@@ -446,38 +448,79 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       {section === "users" && (
         <div className="space-y-4">
           <form onSubmit={addUser} className="bg-surface border border-border rounded-2xl p-5 space-y-3">
-            <h2 className="text-base font-bold text-ink flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-primary" />
-              Adicionar Familiar
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-ink flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-primary" />
+                Adicionar Familiar
+              </h2>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-ink-muted hidden sm:inline">Diferença de perfis</span>
+                <HelpToggleButton
+                  open={roleHelp.open}
+                  onToggle={roleHelp.toggle}
+                  controlsId={roleHelp.id}
+                  label="Diferença entre Familiar (Editor) e Admin"
+                />
+              </div>
+            </div>
+
+            {roleHelp.open && (
+              <HelpPanel id={roleHelp.id}>
+                <p>
+                  <strong>Familiar (Editor):</strong> pode registrar crises, editar/excluir seus próprios lançamentos, lançar peso, exames, medicações, lembretes e gerar relatórios.
+                </p>
+                <p>
+                  <strong>Admin:</strong> acesso total — além das funções acima, pode editar a ficha da Maya, contatos de emergência, protocolo de resgate, criar/desativar familiares, trocar PINs e exportar backup.
+                </p>
+              </HelpPanel>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <input
-                type="text"
-                required
-                value={newUser.name}
-                onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
-                placeholder="Nome do familiar"
-                className="sm:col-span-2 rounded-xl border border-border px-3 py-2 text-sm text-ink"
-              />
-              <input
-                type="password"
-                inputMode="numeric"
-                pattern="\d{4,6}"
-                maxLength={6}
-                required
-                value={newUser.pin}
-                onChange={(e) => setNewUser({ ...newUser, pin: e.target.value.replace(/\D/g, "").slice(0, 6) })}
-                placeholder="PIN (4-6 dígitos)"
-                className="rounded-xl border border-border px-3 py-2 text-sm font-mono text-ink"
-              />
-              <select
-                value={newUser.role}
-                onChange={(e) => setNewUser({ ...newUser, role: e.target.value as UserRole })}
-                className="rounded-xl border border-border px-3 py-2 text-sm text-ink"
-              >
-                <option value="family">Familiar (Editor)</option>
-                <option value="admin">Admin</option>
-              </select>
+              <div className="sm:col-span-2">
+                <label htmlFor="adm-new-user-name" className="block text-xs font-medium text-ink-muted mb-1">
+                  Nome do familiar
+                </label>
+                <input
+                  id="adm-new-user-name"
+                  type="text"
+                  required
+                  value={newUser.name}
+                  onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
+                  placeholder="Ex.: Mãe, João"
+                  className="w-full rounded-xl border border-border px-3 py-2 text-sm text-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="adm-new-user-pin" className="block text-xs font-medium text-ink-muted mb-1">
+                  PIN (4 a 6 dígitos)
+                </label>
+                <input
+                  id="adm-new-user-pin"
+                  type="password"
+                  inputMode="numeric"
+                  pattern="\d{4,6}"
+                  maxLength={6}
+                  required
+                  value={newUser.pin}
+                  onChange={(e) => setNewUser({ ...newUser, pin: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                  placeholder="Ex.: 1234"
+                  className="w-full rounded-xl border border-border px-3 py-2 text-sm font-mono text-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="adm-new-user-role" className="block text-xs font-medium text-ink-muted mb-1">
+                  Perfil de acesso
+                </label>
+                <select
+                  id="adm-new-user-role"
+                  value={newUser.role}
+                  onChange={(e) => setNewUser({ ...newUser, role: e.target.value as UserRole })}
+                  className="w-full rounded-xl border border-border px-3 py-2 text-sm text-ink"
+                >
+                  <option value="family">Familiar (Editor)</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
             </div>
             <div className="flex justify-end">
               <button

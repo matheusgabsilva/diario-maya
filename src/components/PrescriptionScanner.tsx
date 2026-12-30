@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { apiFetch } from "../lib/api.ts";
 import { toLocalDateInput } from "../lib/format.ts";
+import { parseReminderTimesInput } from "../lib/reminders.ts";
 
 interface ScannedMedDraft {
   checked: boolean;
@@ -87,6 +88,7 @@ export function PrescriptionScanner({ onSaved, onError }: PrescriptionScannerPro
               name: item.name.trim(),
               dosage: item.dosage.trim() || "Conforme receita",
               schedule_text: item.schedule_text.trim(),
+              reminder_times: parseReminderTimesInput(item.schedule_text),
               notes: item.notes.trim(),
               started_at: today,
               reason: "Importado via leitura de receita (IA)",

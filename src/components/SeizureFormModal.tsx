@@ -1,25 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { X, Save, AlertTriangle, HelpCircle } from "lucide-react";
+import { X, Save, AlertTriangle, HelpCircle, ShieldAlert } from "lucide-react";
+import { HelpPanel, HelpToggleButton, useHelpToggle } from "./HelpTip.tsx";
 import { ApiError, apiFetch } from "../lib/api.ts";
 import { enqueueOfflineSeizure } from "../lib/offlineQueue.ts";
 import {
   DURATION_BUCKETS,
   OBSERVED_SIGNS_OPTIONS,
+  POST_ICTAL_OPTIONS,
   SEIZURE_TYPE_DESCRIPTIONS,
   SEIZURE_TYPE_LABELS,
   TRIGGER_OPTIONS,
+  hasPostIctalChip,
   toLocalDateTimeInput,
+  togglePostIctalChip,
 } from "../lib/format.ts";
 import type { DurationBucket, Seizure, SeizureType } from "../types.ts";
 
 interface SeizureFormModalProps {
   initial?: Seizure | null;
+  rescueProtocol?: string;
   onClose: () => void;
   onSaved: (seizure: Seizure) => void;
   onQueued?: () => void;
 }
 
-export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: SeizureFormModalProps) {
+export function SeizureFormModal({
+  initial,
+  rescueProtocol,
+  onClose,
+  onSaved,
+  onQueued,
+}: SeizureFormModalProps) {
   const modalRef = useRef<HTMLDivElement | null>(null);
   const [occurredAt, setOccurredAt] = useState(
     initial ? initial.occurred_at.slice(0, 16) : toLocalDateTimeInput()
@@ -51,6 +62,9 @@ export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: Seizur
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [openTypeHelp, setOpenTypeHelp] = useState<SeizureType[]>([]);
+  const durationHelp = useHelpToggle();
+  const recoveryHelp = useHelpToggle();
+  const rescueHelp = useHelpToggle();
 
   function toggleTypeHelp(type: SeizureType) {
     setOpenTypeHelp((prev) => (prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type]));
@@ -275,7 +289,15 @@ export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: Seizur
           {/* Duração manual */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium text-ink">Duração aproximada</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium text-ink">Duração aproximada</span>
+                <HelpToggleButton
+                  open={durationHelp.open}
+                  onToggle={durationHelp.toggle}
+                  controlsId={durationHelp.id}
+                  label="Explicação sobre duração da crise"
+                />
+              </div>
               <div className="flex items-center gap-1.5">
                 <label htmlFor="sz-min" className="text-xs text-ink-muted">
                   Exata (min):
@@ -293,6 +315,11 @@ export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: Seizur
                 />
               </div>
             </div>
+            {durationHelp.open && (
+              <HelpPanel id={durationHelp.id}>
+                Conte <strong>apenas o tempo da convulsão ativa</strong> (rigidez, tremores ou movimentos involuntários). O tempo em que ela fica desorientada ou sonolenta depois deve ir no campo <strong>Recuperação</strong> mais abaixo.
+              </HelpPanel>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {DURATION_BUCKETS.map((bucket) => {
                 const active = durationBucket === bucket;
@@ -381,48 +408,112 @@ export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: Seizur
           </div>
 
           {/* Pós-crise */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
-              <label htmlFor="sz-post" className="block text-sm font-medium text-ink mb-1.5">
+          <div className="space-y-2.5">
+            <div className="space-y-2">
+              <label htmlFor="sz-post" className="block text-sm font-medium text-ink">
                 Pós-crise (como ela ficou depois)
               </label>
-              <input
-                id="sz-post"
-                type="text"
-                value={postIctal}
-                onChange={(e) => setPostIctal(e.target.value)}
-                placeholder="Ex.: desorientada, muita sede, cansada"
-                className="w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted/60"
-              />
+              <div className="flex flex-wrap gap-2">
+                {POST_ICTAL_OPTIONS.map((chip) => {
+                  const selected = hasPostIctalChip(postIctal, chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setPostIctal((prev) => togglePostIctalChip(prev, chip))}
+                      className={`px-3 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? "bg-primary-soft border-primary text-primary"
+                          : "bg-surface border-border text-ink-muted hover:text-ink hover:bg-surface-muted"
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div>
-              <label htmlFor="sz-rec" className="block text-sm font-medium text-ink mb-1.5">
-                Recuperação (min)
-              </label>
-              <input
-                id="sz-rec"
-                type="number"
-                min="0"
-                max="1440"
-                value={recoveryMinutes}
-                onChange={(e) => setRecoveryMinutes(e.target.value)}
-                placeholder="Ex.: 15"
-                className="w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm font-mono text-ink"
-              />
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+              <div className="sm:col-span-2">
+                <input
+                  id="sz-post"
+                  type="text"
+                  value={postIctal}
+                  onChange={(e) => setPostIctal(e.target.value)}
+                  placeholder="Toque nas opções acima ou descreva (ex.: desorientada, muita sede)"
+                  className="w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted/60"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="sz-rec" className="text-sm font-medium text-ink">
+                    Recuperação (min)
+                  </label>
+                  <HelpToggleButton
+                    open={recoveryHelp.open}
+                    onToggle={recoveryHelp.toggle}
+                    controlsId={recoveryHelp.id}
+                    label="Explicação sobre tempo de recuperação"
+                  />
+                </div>
+                <input
+                  id="sz-rec"
+                  type="number"
+                  min="0"
+                  max="1440"
+                  value={recoveryMinutes}
+                  onChange={(e) => setRecoveryMinutes(e.target.value)}
+                  placeholder="Ex.: 15"
+                  className="w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-sm font-mono text-ink"
+                />
+              </div>
             </div>
+
+            {recoveryHelp.open && (
+              <HelpPanel id={recoveryHelp.id}>
+                Tempo aproximado desde o fim da convulsão até ela voltar ao comportamento normal (reconhecer vocês, caminhar firme, beber água). Não precisa ser exato.
+              </HelpPanel>
+            )}
           </div>
 
           {/* Medicação de resgate */}
           <div className="rounded-xl border border-border bg-surface-muted/50 p-3.5 space-y-2.5">
-            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rescueGiven}
-                onChange={(e) => setRescueGiven(e.target.checked)}
-                className="w-4 h-4 rounded border-border"
+            <div className="flex items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rescueGiven}
+                  onChange={(e) => setRescueGiven(e.target.checked)}
+                  className="w-4 h-4 rounded border-border"
+                />
+                <span className="text-sm font-medium text-ink">Aplicou medicação de resgate na hora?</span>
+              </label>
+              <HelpToggleButton
+                open={rescueHelp.open}
+                onToggle={rescueHelp.toggle}
+                controlsId={rescueHelp.id}
+                label="O que é medicação de resgate?"
               />
-              <span className="text-sm font-medium text-ink">Aplicou medicação de resgate na hora?</span>
-            </label>
+            </div>
+
+            {rescueHelp.open && (
+              <HelpPanel id={rescueHelp.id} className="bg-surface">
+                <p>
+                  É apenas o medicamento de <strong>emergência</strong> aplicado durante ou logo após a crise para interrompê-la (ex.: Diazepam retal ou intranasal). <strong>Não marque</strong> para os remédios de uso contínuo de todo dia.
+                </p>
+                {rescueProtocol?.trim() && (
+                  <div className="rounded-lg bg-warning-soft border border-warning/25 px-2.5 py-2 text-ink space-y-1">
+                    <div className="font-semibold text-warning flex items-center gap-1">
+                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      Protocolo de resgate cadastrado:
+                    </div>
+                    <p className="whitespace-pre-line">{rescueProtocol}</p>
+                  </div>
+                )}
+              </HelpPanel>
+            )}
 
             {rescueGiven && (
               <input

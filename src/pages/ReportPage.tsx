@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, Printer, Share2, Copy, Check, Trash2, Link2 } from "lucide-react";
+import { Download, Printer, Share2, Copy, Check, Trash2, Link2, MessageCircle } from "lucide-react";
+import { HelpPanel, HelpToggleButton, useHelpToggle } from "../components/HelpTip.tsx";
 import { ReportSheet } from "../components/ReportSheet.tsx";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
-import { formatDate, toLocalDateInput } from "../lib/format.ts";
+import { formatDate, toLocalDateInput, whatsappShareHref } from "../lib/format.ts";
 import { buildMonthlyChart, computeSeizurePatterns } from "../lib/patterns.ts";
 import type { ReportData, VetShareLink } from "../types.ts";
 
@@ -36,6 +37,7 @@ export function ReportPage() {
   const [creatingShare, setCreatingShare] = useState(false);
   const [latestShareUrl, setLatestShareUrl] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const shareHelp = useHelpToggle();
 
   async function loadReport(nextFrom = from, nextTo = to) {
     setLoading(true);
@@ -261,8 +263,20 @@ export function ReportPage() {
               <span className="text-sm font-semibold text-ink">
                 Link temporário somente leitura para o Veterinário
               </span>
+              <HelpToggleButton
+                open={shareHelp.open}
+                onToggle={shareHelp.toggle}
+                controlsId={shareHelp.id}
+                label="Como funciona o link temporário para o veterinário?"
+              />
             </div>
           </div>
+
+          {shareHelp.open && (
+            <HelpPanel id={shareHelp.id}>
+              O veterinário abre o prontuário direto no navegador, <strong>sem precisar de login ou PIN</strong>, apenas para leitura (não consegue alterar nem apagar nenhum dado). O link expira automaticamente no prazo escolhido ou pode ser revogado a qualquer momento abaixo.
+            </HelpPanel>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
             <input
@@ -305,14 +319,28 @@ export function ReportPage() {
                 aria-label="Link gerado para o veterinário"
                 className="flex-1 bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono text-ink"
               />
-              <button
-                type="button"
-                onClick={() => void handleCopyLatest()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-success text-white text-xs font-semibold px-3 py-1.5 cursor-pointer shrink-0"
-              >
-                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedUrl ? "Copiado!" : "Copiar link"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLatest()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-success text-white text-xs font-semibold px-3 py-1.5 cursor-pointer"
+                >
+                  {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedUrl ? "Copiado!" : "Copiar link"}
+                </button>
+                <a
+                  href={whatsappShareHref(
+                    `Olá! Segue o link temporário do diário clínico da ${report?.profile.name ?? "Maya"}: ${latestShareUrl}`,
+                    report?.profile.vet_phone
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-success/40 bg-surface hover:bg-success/10 text-success text-xs font-semibold px-3 py-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  Enviar no WhatsApp
+                </a>
+              </div>
             </div>
           )}
 

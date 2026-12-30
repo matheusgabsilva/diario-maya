@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Scale, Pill, Stethoscope, Plus, ExternalLink, Trash2, Check } from "lucide-react";
+import { HelpPanel, HelpToggleButton, useHelpToggle } from "../components/HelpTip.tsx";
 import { AddMedicationForm, MedicationAdjustForm } from "../components/MedicationForms.tsx";
 import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
 import { ErrorCard } from "../components/StatusViews.tsx";
 import { apiFetch } from "../lib/api.ts";
 import {
   CHANGE_TYPE_LABELS,
+  EXAM_KIND_DESCRIPTIONS,
   EXAM_KIND_LABELS,
   formatDate,
   safeExternalUrl,
@@ -54,6 +56,7 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
   const [examNotes, setExamNotes] = useState("");
   const [examUrl, setExamUrl] = useState("");
   const [savingExam, setSavingExam] = useState(false);
+  const examKindHelp = useHelpToggle();
 
   async function loadAll() {
     setLoading(true);
@@ -348,32 +351,50 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
           )}
         </div>
 
-        <form onSubmit={handleAddWeight} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-          <input
-            type="number"
-            step="0.1"
-            min="0.5"
-            max="150"
-            required
-            value={weightKg}
-            onChange={(e) => setWeightKg(e.target.value)}
-            placeholder="Peso (kg)"
-            className="rounded-xl border border-border bg-surface px-3 py-2 text-sm font-mono text-ink"
-          />
-          <input
-            type="date"
-            required
-            value={weightDate}
-            onChange={(e) => setWeightDate(e.target.value)}
-            className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-          />
-          <input
-            type="text"
-            value={weightNotes}
-            onChange={(e) => setWeightNotes(e.target.value)}
-            placeholder="Observação (opcional)"
-            className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-          />
+        <form onSubmit={handleAddWeight} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+          <div>
+            <label htmlFor="rec-weight-kg" className="block text-xs font-medium text-ink-muted mb-1">
+              Peso (kg)
+            </label>
+            <input
+              id="rec-weight-kg"
+              type="number"
+              step="0.1"
+              min="0.5"
+              max="150"
+              required
+              value={weightKg}
+              onChange={(e) => setWeightKg(e.target.value)}
+              placeholder="Ex.: 14,5"
+              className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm font-mono text-ink"
+            />
+          </div>
+          <div>
+            <label htmlFor="rec-weight-date" className="block text-xs font-medium text-ink-muted mb-1">
+              Data da pesagem
+            </label>
+            <input
+              id="rec-weight-date"
+              type="date"
+              required
+              value={weightDate}
+              onChange={(e) => setWeightDate(e.target.value)}
+              className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
+            />
+          </div>
+          <div>
+            <label htmlFor="rec-weight-notes" className="block text-xs font-medium text-ink-muted mb-1">
+              Observação (opcional)
+            </label>
+            <input
+              id="rec-weight-notes"
+              type="text"
+              value={weightNotes}
+              onChange={(e) => setWeightNotes(e.target.value)}
+              placeholder="Ex.: balança da clínica"
+              className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
+            />
+          </div>
           <button
             type="submit"
             disabled={savingWeight}
@@ -417,55 +438,109 @@ export function RecordPage({ user, profile, onChanged }: RecordPageProps) {
 
       {/* Consultas e Exames */}
       <section className="bg-surface border border-border rounded-2xl p-5 space-y-4">
-        <h2 className="text-base font-bold text-ink flex items-center gap-2">
-          <Stethoscope className="w-4 h-4 text-primary" />
-          Consultas e Exames
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-ink flex items-center gap-2">
+            <Stethoscope className="w-4 h-4 text-primary" />
+            Consultas e Exames
+          </h2>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-ink-muted hidden sm:inline">Dúvida nos tipos?</span>
+            <HelpToggleButton
+              open={examKindHelp.open}
+              onToggle={examKindHelp.toggle}
+              controlsId={examKindHelp.id}
+              label="Explicação sobre os tipos de consulta e exame"
+            />
+          </div>
+        </div>
+
+        {examKindHelp.open && (
+          <HelpPanel id={examKindHelp.id}>
+            <div className="font-semibold text-primary">O que escolher em Tipo:</div>
+            <ul className="space-y-1">
+              {(Object.keys(EXAM_KIND_LABELS) as ExamKind[]).map((k) => (
+                <li key={k}>
+                  <strong>{EXAM_KIND_LABELS[k]}:</strong> {EXAM_KIND_DESCRIPTIONS[k]}
+                </li>
+              ))}
+            </ul>
+          </HelpPanel>
+        )}
 
         <form onSubmit={handleAddExam} className="space-y-2.5">
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <input
-              type="date"
-              required
-              value={examDate}
-              onChange={(e) => setExamDate(e.target.value)}
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-            />
-            <select
-              value={examKind}
-              onChange={(e) => setExamKind(e.target.value as ExamKind)}
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-            >
-              {(Object.keys(EXAM_KIND_LABELS) as ExamKind[]).map((k) => (
-                <option key={k} value={k}>
-                  {EXAM_KIND_LABELS[k]}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              required
-              value={examTitle}
-              onChange={(e) => setExamTitle(e.target.value)}
-              placeholder="Título (ex.: Dosagem Fenobarbital)"
-              className="sm:col-span-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-            />
+            <div>
+              <label htmlFor="rec-exam-date" className="block text-xs font-medium text-ink-muted mb-1">
+                Data do exame / consulta
+              </label>
+              <input
+                id="rec-exam-date"
+                type="date"
+                required
+                value={examDate}
+                onChange={(e) => setExamDate(e.target.value)}
+                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
+              />
+            </div>
+            <div>
+              <label htmlFor="rec-exam-kind" className="block text-xs font-medium text-ink-muted mb-1">
+                Tipo
+              </label>
+              <select
+                id="rec-exam-kind"
+                value={examKind}
+                onChange={(e) => setExamKind(e.target.value as ExamKind)}
+                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
+              >
+                {(Object.keys(EXAM_KIND_LABELS) as ExamKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {EXAM_KIND_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="rec-exam-title" className="block text-xs font-medium text-ink-muted mb-1">
+                Título
+              </label>
+              <input
+                id="rec-exam-title"
+                type="text"
+                required
+                value={examTitle}
+                onChange={(e) => setExamTitle(e.target.value)}
+                placeholder="Ex.: Dosagem Fenobarbital"
+                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
+              />
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <input
-              type="text"
-              value={examNotes}
-              onChange={(e) => setExamNotes(e.target.value)}
-              placeholder="Resultado ou conduta do veterinário"
-              className="sm:col-span-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-            />
-            <input
-              type="url"
-              value={examUrl}
-              onChange={(e) => setExamUrl(e.target.value)}
-              placeholder="Link do laudo/PDF (opcional)"
-              className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-            />
+            <div className="sm:col-span-2">
+              <label htmlFor="rec-exam-notes" className="block text-xs font-medium text-ink-muted mb-1">
+                Resultado ou conduta (opcional)
+              </label>
+              <input
+                id="rec-exam-notes"
+                type="text"
+                value={examNotes}
+                onChange={(e) => setExamNotes(e.target.value)}
+                placeholder="Ex.: 24 ug/mL — manter dose atual"
+                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
+              />
+            </div>
+            <div>
+              <label htmlFor="rec-exam-url" className="block text-xs font-medium text-ink-muted mb-1">
+                Link do laudo / PDF (opcional)
+              </label>
+              <input
+                id="rec-exam-url"
+                type="url"
+                value={examUrl}
+                onChange={(e) => setExamUrl(e.target.value)}
+                placeholder="https://..."
+                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
+              />
+            </div>
           </div>
           <div className="flex justify-end">
             <button

@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { SEIZURE_TYPE_DESCRIPTIONS, SEIZURE_TYPE_LABELS } from "../format.ts";
+import {
+  EXAM_KIND_DESCRIPTIONS,
+  EXAM_KIND_LABELS,
+  SEIZURE_TYPE_DESCRIPTIONS,
+  SEIZURE_TYPE_LABELS,
+  hasPostIctalChip,
+  togglePostIctalChip,
+  whatsappShareHref,
+} from "../format.ts";
 import { buildMonthlyChart, computeSeizurePatterns } from "../patterns.ts";
 import { buildMedicationIcs, parseReminderTimesInput } from "../reminders.ts";
-import type { Medication, MedicationChange, Seizure, SeizureType } from "../../types.ts";
+import type { ExamKind, Medication, MedicationChange, Seizure, SeizureType } from "../../types.ts";
 
 function makeSeizure(id: number, occurred_at: string, triggers: string[] = []): Seizure {
   return {
@@ -95,10 +103,25 @@ describe("patterns and reminders", () => {
     expect(ics).toContain("TRIGGER:-PT5M");
   });
 
-  it("provides a plain-language description for every seizure type", () => {
-    const types = Object.keys(SEIZURE_TYPE_LABELS) as SeizureType[];
-    for (const type of types) {
+  it("provides plain-language descriptions for every seizure type and exam kind", () => {
+    for (const type of Object.keys(SEIZURE_TYPE_LABELS) as SeizureType[]) {
       expect(SEIZURE_TYPE_DESCRIPTIONS[type].trim().length).toBeGreaterThan(20);
     }
+    for (const kind of Object.keys(EXAM_KIND_LABELS) as ExamKind[]) {
+      expect(EXAM_KIND_DESCRIPTIONS[kind].trim().length).toBeGreaterThan(20);
+    }
+  });
+
+  it("toggles post-ictal chips cleanly while preserving free-text notes", () => {
+    const added = togglePostIctalChip("muita sede", "Desorientada");
+    expect(added).toBe("muita sede, Desorientada");
+    expect(hasPostIctalChip(added, "desorientada")).toBe(true);
+    const removed = togglePostIctalChip(added, "Desorientada");
+    expect(removed).toBe("muita sede");
+  });
+
+  it("builds WhatsApp share URLs with or without vet phone", () => {
+    expect(whatsappShareHref("Oi vet", "(11) 99999-8888")).toBe("https://wa.me/5511999998888?text=Oi%20vet");
+    expect(whatsappShareHref("Oi vet")).toBe("https://wa.me/?text=Oi%20vet");
   });
 });
