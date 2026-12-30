@@ -8,6 +8,15 @@ export const SEIZURE_TYPE_LABELS: Record<SeizureType, string> = {
   atipica: "Ausência / Atípica",
 };
 
+export const SEIZURE_TYPE_DESCRIPTIONS: Record<SeizureType, string> = {
+  generalizada:
+    "Afeta o corpo inteiro. Normalmente a Maya cai de lado, fica rígida e depois faz movimentos de pedalada, podendo babar, chorar ou soltar xixi/cocô, sem responder quando chamada.",
+  focal:
+    'Afeta apenas uma parte do corpo, como tremor no rosto, orelha, boca ("mastigando o ar") ou em uma pata. Costuma ocorrer com ela acordada ou parcialmente consciente.',
+  atipica:
+    'Episódio breve e fora do padrão clássico: pode parecer "desligada" olhando para o nada, perder o equilíbrio de repente ou apresentar movimentos incomuns sem rigidez nem pedalada.',
+};
+
 export const EXAM_KIND_LABELS: Record<ExamKind, string> = {
   consulta: "Consulta",
   exame_sangue: "Exame de Sangue",

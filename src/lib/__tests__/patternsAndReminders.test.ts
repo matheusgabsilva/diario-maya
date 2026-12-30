@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { SEIZURE_TYPE_DESCRIPTIONS, SEIZURE_TYPE_LABELS } from "../format.ts";
 import { buildMonthlyChart, computeSeizurePatterns } from "../patterns.ts";
 import { buildMedicationIcs, parseReminderTimesInput } from "../reminders.ts";
-import type { Medication, MedicationChange, Seizure } from "../../types.ts";
+import type { Medication, MedicationChange, Seizure, SeizureType } from "../../types.ts";
 
 function makeSeizure(id: number, occurred_at: string, triggers: string[] = []): Seizure {
   return {
@@ -92,5 +93,12 @@ describe("patterns and reminders", () => {
     expect(ics).toContain("SUMMARY:Medicação Maya: Fenobarbital (50 mg)");
     expect(ics).toContain("RRULE:FREQ=DAILY");
     expect(ics).toContain("TRIGGER:-PT5M");
+  });
+
+  it("provides a plain-language description for every seizure type", () => {
+    const types = Object.keys(SEIZURE_TYPE_LABELS) as SeizureType[];
+    for (const type of types) {
+      expect(SEIZURE_TYPE_DESCRIPTIONS[type].trim().length).toBeGreaterThan(20);
+    }
   });
 });

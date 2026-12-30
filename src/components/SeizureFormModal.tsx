@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { X, Save, AlertTriangle } from "lucide-react";
+import { X, Save, AlertTriangle, HelpCircle } from "lucide-react";
 import { ApiError, apiFetch } from "../lib/api.ts";
 import { enqueueOfflineSeizure } from "../lib/offlineQueue.ts";
 import {
   DURATION_BUCKETS,
   OBSERVED_SIGNS_OPTIONS,
+  SEIZURE_TYPE_DESCRIPTIONS,
   SEIZURE_TYPE_LABELS,
   TRIGGER_OPTIONS,
   toLocalDateTimeInput,
@@ -49,6 +50,11 @@ export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: Seizur
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [openTypeHelp, setOpenTypeHelp] = useState<SeizureType[]>([]);
+
+  function toggleTypeHelp(type: SeizureType) {
+    setOpenTypeHelp((prev) => (prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type]));
+  }
 
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
@@ -174,38 +180,95 @@ export function SeizureFormModal({ initial, onClose, onSaved, onQueued }: Seizur
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-          {/* Data/Hora + Tipo */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="sz-dt" className="block text-sm font-medium text-ink mb-1.5">
-                Data e hora aproximada
-              </label>
-              <input
-                id="sz-dt"
-                type="datetime-local"
-                required
-                value={occurredAt}
-                onChange={(e) => setOccurredAt(e.target.value)}
-                className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm font-mono text-ink"
-              />
-            </div>
+          {/* Data/Hora */}
+          <div>
+            <label htmlFor="sz-dt" className="block text-sm font-medium text-ink mb-1.5">
+              Data e hora aproximada
+            </label>
+            <input
+              id="sz-dt"
+              type="datetime-local"
+              required
+              value={occurredAt}
+              onChange={(e) => setOccurredAt(e.target.value)}
+              className="w-full sm:max-w-xs rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm font-mono text-ink"
+            />
+          </div>
 
-            <div>
-              <label htmlFor="sz-type" className="block text-sm font-medium text-ink mb-1.5">
+          {/* Tipo de crise com ajuda clicável por opção */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span id="sz-type-label" className="text-sm font-medium text-ink">
                 Tipo de crise
-              </label>
-              <select
-                id="sz-type"
-                value={seizureType}
-                onChange={(e) => setSeizureType(e.target.value as SeizureType)}
-                className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm text-ink"
-              >
-                {(Object.keys(SEIZURE_TYPE_LABELS) as SeizureType[]).map((key) => (
-                  <option key={key} value={key}>
-                    {SEIZURE_TYPE_LABELS[key]}
-                  </option>
-                ))}
-              </select>
+              </span>
+              <span className="text-[11px] text-ink-muted">Toque em ? para ver a explicação</span>
+            </div>
+            <div role="radiogroup" aria-labelledby="sz-type-label" className="space-y-2">
+              {(Object.keys(SEIZURE_TYPE_LABELS) as SeizureType[]).map((key) => {
+                const active = seizureType === key;
+                const helpOpen = openTypeHelp.includes(key);
+                return (
+                  <div
+                    key={key}
+                    className={`rounded-xl border transition-colors ${
+                      active
+                        ? "bg-primary-soft/60 border-primary"
+                        : "bg-surface border-border hover:bg-surface-muted/50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setSeizureType(key)}
+                        className="flex-1 flex items-center gap-2.5 text-left px-3.5 py-2.5 text-sm cursor-pointer"
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                            active ? "border-primary" : "border-ink-muted/50"
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {active && <span className="w-2 h-2 rounded-full bg-primary" />}
+                        </span>
+                        <span className={active ? "font-semibold text-primary" : "font-medium text-ink"}>
+                          {SEIZURE_TYPE_LABELS[key]}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleTypeHelp(key)}
+                        aria-expanded={helpOpen}
+                        aria-controls={`sz-type-help-${key}`}
+                        aria-label={`Explicação sobre ${SEIZURE_TYPE_LABELS[key]}`}
+                        title="Ver explicação"
+                        className={`mr-2 inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+                          helpOpen
+                            ? "bg-primary text-white border-primary"
+                            : active
+                              ? "bg-surface/80 text-primary border-primary/30 hover:bg-surface"
+                              : "bg-surface-muted/70 text-ink-muted border-border hover:text-ink hover:bg-surface-muted"
+                        }`}
+                      >
+                        <HelpCircle className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {helpOpen && (
+                      <div
+                        id={`sz-type-help-${key}`}
+                        className={`px-3.5 pb-3 pt-2 text-xs leading-relaxed border-t ${
+                          active
+                            ? "border-primary/20 text-ink"
+                            : "border-border text-ink-muted bg-surface-muted/40 rounded-b-xl"
+                        }`}
+                      >
+                        {SEIZURE_TYPE_DESCRIPTIONS[key]}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
