@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { requireAuth, type AppEnv } from "../lib/auth.ts";
 import { generateShareToken, sha256Hex } from "../lib/crypto.ts";
-import { extractMedicationsFromPrescription } from "../lib/gemini.ts";
+import { extractMedicationsFromPrescription, GeminiApiError } from "../lib/gemini.ts";
 import { buildReportData, mapMedicationRow, type MedicationRow } from "../lib/reportBuilder.ts";
 import {
   examInputSchema,
@@ -442,10 +442,39 @@ const ALLOWED_PRESCRIPTION_TYPES = new Set([
   "image/heif",
   "application/pdf",
 ]);
+const MIME_ALIASES: Record<string, string> = {
+  "image/jpg": "image/jpeg",
+  "image/pjpeg": "image/jpeg",
+  "image/x-png": "image/png",
+};
+const EXTENSION_TO_MIME: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  heic: "image/heic",
+  heif: "image/heif",
+  pdf: "application/pdf",
+};
 const MAX_PRESCRIPTION_BYTES = 8 * 1024 * 1024; // 8 MB
 
+function resolvePrescriptionMimeType(file: File): string | null {
+  const rawType = file.type.toLowerCase().trim();
+  const normalized = MIME_ALIASES[rawType] ?? rawType;
+  if (ALLOWED_PRESCRIPTION_TYPES.has(normalized)) {
+    return normalized;
+  }
+  if (!normalized || normalized === "application/octet-stream") {
+    const ext = file.name.split(".").pop()?.toLowerCase().trim();
+    if (ext && ext in EXTENSION_TO_MIME) {
+      return EXTENSION_TO_MIME[ext];
+    }
+  }
+  return null;
+}
+
 clinicalRoutes.post("/medications/scan", async (c) => {
-  const apiKey = c.env.GEMINI_API_KEY;
+  const apiKey = c.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return c.json(
       {
@@ -462,7 +491,8 @@ clinicalRoutes.post("/medications/scan", async (c) => {
     return c.json({ error: "Envie uma foto ou PDF da receita." }, 400);
   }
 
-  if (!ALLOWED_PRESCRIPTION_TYPES.has(file.type)) {
+  const mimeType = resolvePrescriptionMimeType(file);
+  if (!mimeType) {
     return c.json({ error: "Formato não suportado. Use JPG, PNG, WEBP, HEIC ou PDF." }, 400);
   }
 
@@ -472,16 +502,59 @@ clinicalRoutes.post("/medications/scan", async (c) => {
 
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const medications = await extractMedicationsFromPrescription(apiKey, bytes, file.type);
-    console.log(JSON.stringify({ event: "prescription_scanned", count: medications.length, userId: c.get("user").id }));
-    return c.json({ medications });
-  } catch (err) {
-    console.error(
+    const { medications, model } = await extractMedicationsFromPrescription(apiKey, bytes, mimeType);
+    console.log(
       JSON.stringify({
-        event: "prescription_scan_error",
-        error: err instanceof Error ? err.message : String(err),
+        event: "prescription_scanned",
+        count: medications.length,
+        model,
+        mimeType,
+        userId: c.get("user").id,
       })
     );
+    return c.json({ medications });
+  } catch (err) {
+    if (err instanceof GeminiApiError) {
+      console.error(
+        JSON.stringify({
+          event: "prescription_scan_error",
+          code: err.code,
+          status: err.status,
+          model: err.model,
+          mimeType,
+          error: err.message,
+        })
+      );
+      if (err.code === "auth_error") {
+        return c.json(
+          {
+            error:
+              "A chave da API do Gemini (GEMINI_API_KEY) parece inválida ou sem permissão. Verifique o secret na Cloudflare.",
+          },
+          503
+        );
+      }
+      if (err.code === "rate_limited") {
+        return c.json(
+          { error: "Limite temporário da IA atingido. Aguarde alguns segundos e tente novamente." },
+          429
+        );
+      }
+      if (err.code === "invalid_input") {
+        return c.json(
+          { error: "Não foi possível processar esse arquivo. Tente enviar outra foto (JPG/PNG) ou um PDF legível." },
+          400
+        );
+      }
+    } else {
+      console.error(
+        JSON.stringify({
+          event: "prescription_scan_error",
+          mimeType,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
     return c.json({ error: "Não foi possível ler a receita com a IA. Tente uma foto mais nítida ou adicione manualmente." }, 502);
   }
 });
