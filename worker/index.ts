@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv } from "./lib/auth.ts";
+import { exportFullBackup, verifyBackupBearerToken } from "./lib/backup.ts";
 import { sha256Hex } from "./lib/crypto.ts";
 import { buildReportData } from "./lib/reportBuilder.ts";
 import { authRoutes } from "./routes/auth.ts";
@@ -55,6 +56,34 @@ app.onError((err, c) => {
 app.get("/api/health", async (c) => {
   const row = await c.env.DB.prepare("SELECT 1 as ok").first<{ ok: number }>();
   return c.json({ ok: row?.ok === 1 });
+});
+
+// Rota dedicada para backup automatizado (n8n / rclone) autenticada por Bearer BACKUP_TOKEN
+app.get("/api/backup/snapshot", async (c) => {
+  const authResult = await verifyBackupBearerToken(
+    c.req.header("authorization"),
+    c.env.BACKUP_TOKEN
+  );
+  if (authResult === "unconfigured") {
+    return c.json(
+      { error: "BACKUP_TOKEN não configurado no Worker na Cloudflare." },
+      503
+    );
+  }
+  if (authResult === "unauthorized") {
+    return c.json({ error: "Token de backup inválido ou ausente." }, 401);
+  }
+
+  const snapshot = await exportFullBackup(c.env.DB);
+  console.log(
+    JSON.stringify({
+      event: "backup_snapshot_exported",
+      backupDateBrt: snapshot.backupDateBrt,
+      seizures: snapshot.counts.seizures,
+      medications: snapshot.counts.medications,
+    })
+  );
+  return c.json(snapshot);
 });
 
 // Rota pública somente leitura para veterinário com token temporário

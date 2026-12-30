@@ -13,7 +13,7 @@ export type AppVariables = {
 };
 
 export type AppEnv = {
-  Bindings: Env & { GEMINI_API_KEY?: string };
+  Bindings: Env & { GEMINI_API_KEY?: string; BACKUP_TOKEN?: string };
   Variables: AppVariables;
 };
 

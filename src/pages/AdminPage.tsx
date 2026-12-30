@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Save, Plus, Download, UserPlus, KeyRound, ShieldCheck, Check } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Save, Plus, Download, Upload, AlertTriangle, UserPlus, KeyRound, ShieldCheck, Check } from "lucide-react";
 import { HelpPanel, HelpToggleButton, useHelpToggle } from "../components/HelpTip.tsx";
 import { AddMedicationForm, MedicationAdjustForm } from "../components/MedicationForms.tsx";
 import { PrescriptionScanner } from "../components/PrescriptionScanner.tsx";
@@ -14,6 +14,15 @@ interface AdminPageProps {
 
 type AdminSection = "profile" | "meds" | "users" | "backup";
 
+interface PendingRestoreData {
+  fullFileName: string;
+  fullPayload: Record<string, unknown>;
+  incrementalFileNames: string[];
+  incrementals: Array<Record<string, unknown>>;
+  includesPins: boolean;
+  baseSummary: string;
+}
+
 export function AdminPage({ profile, onUpdated }: AdminPageProps) {
   const [section, setSection] = useState<AdminSection>("profile");
   const [statusMsg, setStatusMsg] = useState("");
@@ -23,6 +32,10 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
   const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
   const [exportingJson, setExportingJson] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [pendingRestore, setPendingRestore] = useState<PendingRestoreData | null>(null);
+  const [restoreConfirmed, setRestoreConfirmed] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   // Profile state
   const [formProfile, setFormProfile] = useState({
@@ -48,6 +61,7 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
   const [resetPinId, setResetPinId] = useState<number | null>(null);
   const [resetPinVal, setResetPinVal] = useState("");
   const roleHelp = useHelpToggle();
+  const restoreHelp = useHelpToggle();
 
   useEffect(() => {
     if (profile) {
@@ -197,6 +211,119 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       setError(err instanceof Error ? err.message : "Erro ao exportar CSV.");
     } finally {
       setExportingCsv(false);
+    }
+  }
+
+  async function handleRestoreFilesChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (fileList.length === 0) return;
+
+    setError("");
+    setPendingRestore(null);
+    setRestoreConfirmed(false);
+
+    try {
+      const parsedFiles = await Promise.all(
+        fileList.map(async (file) => {
+          const text = await file.text();
+          const data = JSON.parse(text) as Record<string, unknown>;
+          if (!data || typeof data !== "object") {
+            throw new Error(`O arquivo "${file.name}" não contém um objeto JSON válido.`);
+          }
+          return { name: file.name, data };
+        })
+      );
+
+      const fullCandidates = parsedFiles.filter((f) => f.data.backupType !== "incremental");
+      if (fullCandidates.length !== 1) {
+        throw new Error(
+          fullCandidates.length === 0
+            ? "Selecione também o arquivo FULL de base (junto com os incrementais, se houver)."
+            : "Selecione apenas 1 arquivo FULL de base (mais os incrementais desejados)."
+        );
+      }
+
+      const full = fullCandidates[0];
+      const incrementals = parsedFiles
+        .filter((f) => f.data.backupType === "incremental")
+        .sort((a, b) =>
+          String(a.data.exportedAt ?? a.data.backupDateBrt ?? a.name).localeCompare(
+            String(b.data.exportedAt ?? b.data.backupDateBrt ?? b.name)
+          )
+        );
+
+      const tables = (full.data.tables ?? null) as Record<string, unknown[]> | null;
+      const usersList = (tables?.users ?? full.data.users ?? []) as Array<Record<string, unknown>>;
+      const includesPins =
+        Array.isArray(usersList) &&
+        usersList.length > 0 &&
+        usersList.every((u) => Boolean(u.pin_hash && u.pin_salt));
+
+      const seizuresCount = Array.isArray(tables?.seizures ?? full.data.seizures)
+        ? ((tables?.seizures ?? full.data.seizures) as unknown[]).length
+        : 0;
+      const medsCount = Array.isArray(tables?.medications ?? full.data.medications)
+        ? ((tables?.medications ?? full.data.medications) as unknown[]).length
+        : 0;
+      const weightsCount = Array.isArray(tables?.weight_logs ?? full.data.weights)
+        ? ((tables?.weight_logs ?? full.data.weights) as unknown[]).length
+        : 0;
+      const examsCount = Array.isArray(tables?.exams_appointments ?? full.data.exams)
+        ? ((tables?.exams_appointments ?? full.data.exams) as unknown[]).length
+        : 0;
+
+      setPendingRestore({
+        fullFileName: full.name,
+        fullPayload: full.data,
+        incrementalFileNames: incrementals.map((i) => i.name),
+        incrementals: incrementals.map((i) => i.data),
+        includesPins,
+        baseSummary: `${seizuresCount} crise(s), ${medsCount} medicação(ões), ${weightsCount} pesagem(ns) e ${examsCount} exame(s) na base FULL`,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível ler os arquivos selecionados.");
+    }
+  }
+
+  async function handleConfirmRestore() {
+    if (!pendingRestore || !restoreConfirmed || restoring) return;
+    setError("");
+    setRestoring(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        summary: {
+          restoredUsersWithPins: boolean;
+          counts: {
+            seizures: number;
+            medications: number;
+            medication_changes: number;
+            weight_logs: number;
+            exams_appointments: number;
+          };
+        };
+      }>("/api/admin/restore", {
+        method: "POST",
+        body: JSON.stringify({
+          backup: pendingRestore.fullPayload,
+          incrementals: pendingRestore.incrementals,
+        }),
+      });
+      setPendingRestore(null);
+      setRestoreConfirmed(false);
+      onUpdated();
+      await loadAdminData();
+      const c = res.summary.counts;
+      flash(
+        `Backup restaurado! ${c.seizures} crise(s), ${c.medications} medicação(ões), ${c.weight_logs} peso(s), ${c.exams_appointments} exame(s)${
+          res.summary.restoredUsersWithPins ? " e acessos/PINs restaurados." : " (acessos atuais preservados)."
+        }`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao restaurar backup.");
+    } finally {
+      setRestoring(false);
     }
   }
 
@@ -630,30 +757,143 @@ export function AdminPage({ profile, onUpdated }: AdminPageProps) {
       )}
 
       {section === "backup" && (
-        <div className="bg-surface border border-border rounded-2xl p-5 space-y-4">
-          <h2 className="text-base font-bold text-ink">Exportar Cópia dos Dados</h2>
-          <p className="text-sm text-ink-muted">
-            Baixe os dados completos do banco em JSON ou a planilha de crises em CSV para guardar no seu computador ou enviar.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              disabled={exportingJson}
-              onClick={() => void downloadJsonBackup()}
-              className="inline-flex items-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-sm font-semibold px-4 py-2.5 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              {exportingJson ? "Gerando JSON..." : "Baixar Backup Completo (JSON)"}
-            </button>
-            <button
-              type="button"
-              disabled={exportingCsv}
-              onClick={() => void downloadCsvSeizures()}
-              className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface hover:bg-surface-muted disabled:opacity-60 text-ink text-sm font-semibold px-4 py-2.5 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              {exportingCsv ? "Exportando CSV..." : "Exportar Crises (CSV)"}
-            </button>
+        <div className="space-y-4">
+          <div className="bg-surface border border-border rounded-2xl p-5 space-y-4">
+            <h2 className="text-base font-bold text-ink">Exportar Cópia dos Dados</h2>
+            <p className="text-sm text-ink-muted">
+              Baixe o backup completo em JSON (incluindo ficha, crises, medicações, ajustes, pesos, exames e acessos/PINs criptografados) ou a planilha de crises em CSV.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={exportingJson}
+                onClick={() => void downloadJsonBackup()}
+                className="inline-flex items-center gap-2 rounded-xl bg-primary hover:bg-primary-hover disabled:opacity-60 text-white text-sm font-semibold px-4 py-2.5 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                {exportingJson ? "Gerando JSON..." : "Baixar Backup Completo (JSON)"}
+              </button>
+              <button
+                type="button"
+                disabled={exportingCsv}
+                onClick={() => void downloadCsvSeizures()}
+                className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface hover:bg-surface-muted disabled:opacity-60 text-ink text-sm font-semibold px-4 py-2.5 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                {exportingCsv ? "Exportando CSV..." : "Exportar Crises (CSV)"}
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-surface border border-border rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-ink flex items-center gap-2">
+                <Upload className="w-4 h-4 text-primary" />
+                Restaurar Backup (JSON)
+              </h2>
+              <HelpToggleButton
+                open={restoreHelp.open}
+                onToggle={restoreHelp.toggle}
+                controlsId={restoreHelp.id}
+                label="Como funciona a restauração de backup?"
+              />
+            </div>
+
+            {restoreHelp.open && (
+              <HelpPanel id={restoreHelp.id}>
+                <p>
+                  Você pode selecionar <strong>apenas 1 arquivo FULL</strong> (<code>backup-maya-AAAA-MM-DD-full.json</code>) ou selecionar <strong>1 arquivo FULL junto com os incrementais dos dias seguintes</strong> de uma só vez.
+                </p>
+                <p>
+                  O aplicativo ordena e aplica os incrementais automaticamente, valida tudo antes de gravar e executa a restauração em uma única transação segura. Se o backup for antigo (sem hashes de PIN), os acessos atuais são preservados.
+                </p>
+              </HelpPanel>
+            )}
+
+            <p className="text-sm text-ink-muted">
+              Selecione um arquivo FULL do Google Drive (ou FULL + incrementais juntos) para pré-visualizar antes de restaurar.
+            </p>
+
+            <div>
+              <input
+                ref={restoreInputRef}
+                type="file"
+                multiple
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => void handleRestoreFilesChange(e)}
+              />
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => restoreInputRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-xl border border-primary/40 bg-primary-soft hover:bg-primary/15 disabled:opacity-60 text-primary text-sm font-semibold px-4 py-2.5 cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                Selecionar arquivo(s) de backup (.json)
+              </button>
+            </div>
+
+            {pendingRestore && (
+              <div className="rounded-xl border border-danger/30 bg-danger-soft/40 p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-danger shrink-0 mt-0.5" />
+                  <div className="text-xs text-ink space-y-1">
+                    <div className="font-bold text-danger text-sm">Confira antes de restaurar</div>
+                    <p>
+                      <strong>Base FULL:</strong> <code>{pendingRestore.fullFileName}</code>
+                    </p>
+                    <p>{pendingRestore.baseSummary}.</p>
+                    {pendingRestore.incrementalFileNames.length > 0 && (
+                      <p>
+                        <strong>Incrementais a aplicar ({pendingRestore.incrementalFileNames.length}):</strong>{" "}
+                        {pendingRestore.incrementalFileNames.join(", ")}
+                      </p>
+                    )}
+                    <p>
+                      <strong>Usuários e PINs:</strong>{" "}
+                      {pendingRestore.includesPins
+                        ? "Incluídos no backup (os acessos e PINs serão restaurados)."
+                        : "Não incluídos neste arquivo (os acessos/PINs atuais serão mantidos)."}
+                    </p>
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2 text-xs font-medium text-ink cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={restoreConfirmed}
+                    onChange={(e) => setRestoreConfirmed(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded border-border"
+                  />
+                  <span>
+                    Entendo que esta ação substituirá os registros atuais do banco pelos dados deste backup.
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={restoring}
+                    onClick={() => {
+                      setPendingRestore(null);
+                      setRestoreConfirmed(false);
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-border bg-surface text-xs font-semibold text-ink cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!restoreConfirmed || restoring}
+                    onClick={() => void handleConfirmRestore()}
+                    className="px-4 py-2 rounded-xl bg-danger hover:bg-danger/90 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {restoring ? "Restaurando..." : "Confirmar Restauração"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

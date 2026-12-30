@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/auth.ts";
 import { requireAdmin, requireAuth } from "../lib/auth.ts";
+import { exportFullBackup, mergeBackupChain, restoreBackupToD1 } from "../lib/backup.ts";
 import { hashPin, normalizeMemberName } from "../lib/crypto.ts";
 import {
   createUserSchema,
@@ -133,24 +134,54 @@ adminRoutes.put("/users/:id", async (c) => {
 });
 
 adminRoutes.get("/export", async (c) => {
-  const [profile, users, weights, medications, medicationChanges, seizures, exams] = await Promise.all([
-    c.env.DB.prepare("SELECT * FROM pet_profile WHERE id = 1").first(),
-    c.env.DB.prepare("SELECT id, name, role, active, created_at FROM users ORDER BY id").all(),
-    c.env.DB.prepare("SELECT * FROM weight_logs ORDER BY measured_at DESC").all(),
-    c.env.DB.prepare("SELECT * FROM medications ORDER BY id").all(),
-    c.env.DB.prepare("SELECT * FROM medication_changes ORDER BY changed_at DESC").all(),
-    c.env.DB.prepare("SELECT * FROM seizures ORDER BY occurred_at DESC").all(),
-    c.env.DB.prepare("SELECT * FROM exams_appointments ORDER BY event_date DESC").all(),
-  ]);
+  const backup = await exportFullBackup(c.env.DB);
+  return c.json(backup);
+});
 
-  return c.json({
-    exportedAt: new Date().toISOString(),
-    profile,
-    users: users.results,
-    weights: weights.results,
-    medications: medications.results,
-    medicationChanges: medicationChanges.results,
-    seizures: seizures.results,
-    exams: exams.results,
-  });
+adminRoutes.post("/restore", async (c) => {
+  const user = c.get("user");
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return c.json({ error: "Arquivo JSON de backup inválido." }, 400);
+  }
+
+  const obj = body as { backup?: unknown; incrementals?: unknown[] };
+  const fullPayload = "backup" in obj ? obj.backup : body;
+  const incrementals = Array.isArray(obj.incrementals) ? obj.incrementals : [];
+
+  let mergedTables;
+  try {
+    mergedTables = mergeBackupChain(fullPayload, incrementals);
+  } catch (err) {
+    return c.json(
+      { error: err instanceof Error ? err.message : "Não foi possível validar o backup." },
+      400
+    );
+  }
+
+  try {
+    const summary = await restoreBackupToD1(c.env.DB, mergedTables);
+    console.log(
+      JSON.stringify({
+        event: "backup_restored",
+        userId: user.id,
+        incrementalsApplied: incrementals.length,
+        restoredUsersWithPins: summary.restoredUsersWithPins,
+        counts: summary.counts,
+      })
+    );
+    return c.json({ ok: true, summary });
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "backup_restore_error",
+        userId: user.id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return c.json(
+      { error: "Não foi possível restaurar o backup no banco. Nenhuma alteração parcial foi aplicada." },
+      500
+    );
+  }
 });
